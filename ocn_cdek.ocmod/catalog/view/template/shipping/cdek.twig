@@ -1,0 +1,283 @@
+<script type="text/javascript"><!--
+(function($) {
+    if (window.ocnCdek) {
+        return;
+    }
+
+    var ocnCdek = window.ocnCdek = {
+        url: 'index.php?route=extension/ocn_cdek/shipping/cdek.points&language={{ language|escape('js') }}',
+        mapKey: '{{ map_key|escape('js') }}',
+        mapUrl: 'https://api-maps.yandex.ru/2.1/?lang={{ map_language|escape('js') }}&apikey=',
+        mapLoad: null,
+        text: {
+            loading: '{{ text_loading|escape('js') }}',
+            search: '{{ text_search|escape('js') }}',
+            map: '{{ button_map|escape('js') }}',
+            choose: '{{ button_choose_point|escape('js') }}',
+            nothing: '{{ text_nothing|escape('js') }}',
+            error: '{{ error_point_choose|escape('js') }}'
+        }
+    };
+
+    function escape(value) {
+        return $('<div/>').text(value == null ? '' : String(value)).html();
+    }
+
+    // Name of the quote with the point, as the server writes it into the order.
+    function label(box) {
+        var radio = $('#form-shipping-method input[name=\'shipping_method\'][value=\'cdek.' + box.data('kind') + '\']');
+        var element = $('label[for=\'' + radio.attr('id') + '\']');
+
+        if (element.data('ocn-cdek-price') === undefined) {
+            var text = element.text();
+
+            element.data('ocn-cdek-price', text.substring(text.lastIndexOf(' - ') + 3));
+        }
+
+        var point = box.data('points')[box.data('selected')];
+
+        element.text(box.data('title') + (point ? ': ' + point.code + ', ' + point.address : '') + ' - ' + element.data('ocn-cdek-price'));
+    }
+
+    function choose(box, code) {
+        var points = box.data('points');
+
+        box.data('selected', points[code] ? code : '');
+
+        var select = box.find('select');
+
+        select.removeClass('is-invalid');
+
+        if (points[code] && !select.find('option[value=\'' + code.replace(/'/g, '') + '\']').length) {
+            box.find('input[type=\'search\']').val('');
+
+            fill(box);
+        }
+
+        select.val(points[code] ? code : null);
+
+        var info = '';
+
+        if (points[code]) {
+            info = escape(points[code].work_time);
+
+            if (points[code].note) {
+                info += '<br/>' + escape(points[code].note);
+            }
+        }
+
+        box.find('.ocn-cdek-info').html(info);
+
+        label(box);
+
+        var map = box.data('map');
+
+        if (map && points[code]) {
+            if (box.data('mark') !== undefined) {
+                map.objects.objects.setObjectOptions(box.data('mark'), {preset: 'islands#greenDotIcon'});
+            }
+
+            map.objects.objects.setObjectOptions(code, {preset: 'islands#redDotIcon'});
+
+            box.data('mark', code);
+
+            map.map.setCenter([points[code].latitude, points[code].longitude], Math.max(map.map.getZoom(), 14), {duration: 300});
+        }
+    }
+
+    function fill(box) {
+        var filter = $.trim(box.find('input[type=\'search\']').val()).toLowerCase();
+        var select = box.find('select');
+        var points = box.data('points');
+        var html = '';
+
+        for (var code in points) {
+            var point = points[code];
+            var text = point.address + (point.metro ? ' · ' + point.metro : '') + ' (' + point.code + ')';
+
+            if (!filter || text.toLowerCase().indexOf(filter) != -1 || code == box.data('selected')) {
+                html += '<option value="' + escape(code) + '">' + escape(text) + '</option>';
+            }
+        }
+
+        select.html(html || '<option value="" disabled>' + escape(ocnCdek.text.nothing) + '</option>');
+
+        if (box.data('selected')) {
+            select.val(box.data('selected'));
+        }
+    }
+
+    function map(box) {
+        var element = box.find('.ocn-cdek-map');
+
+        element.toggleClass('d-none');
+
+        if (element.hasClass('d-none') || box.data('map')) {
+            return;
+        }
+
+        if (!ocnCdek.mapLoad) {
+            ocnCdek.mapLoad = $.Deferred();
+
+            var script = document.createElement('script');
+
+            script.src = ocnCdek.mapUrl + encodeURIComponent(ocnCdek.mapKey);
+            script.onload = function() {
+                ymaps.ready(ocnCdek.mapLoad.resolve);
+            };
+            script.onerror = function() {
+                ocnCdek.mapLoad.reject();
+            };
+
+            document.head.appendChild(script);
+        }
+
+        ocnCdek.mapLoad.done(function() {
+            var points = box.data('points');
+            var features = [];
+
+            for (var code in points) {
+                features.push({
+                    type: 'Feature',
+                    id: code,
+                    geometry: {type: 'Point', coordinates: [points[code].latitude, points[code].longitude]},
+                    properties: {
+                        hintContent: escape(points[code].address),
+                        balloonContentHeader: escape(points[code].address),
+                        balloonContentBody: (points[code].metro ? escape(points[code].metro) + '<br/>' : '') + escape(points[code].work_time)
+                    },
+                    options: {preset: 'islands#greenDotIcon'}
+                });
+            }
+
+            var instance = new ymaps.Map(element.get(0), {center: features.length ? features[0].geometry.coordinates : [55.75, 37.62], zoom: 11, controls: ['zoomControl', 'geolocationControl']});
+            var objects = new ymaps.ObjectManager({clusterize: true, gridSize: 64});
+
+            objects.objects.options.set('preset', 'islands#greenDotIcon');
+            objects.clusters.options.set('preset', 'islands#greenClusterIcons');
+            objects.add({type: 'FeatureCollection', features: features});
+            objects.objects.events.add('click', function(e) {
+                choose(box, e.get('objectId'));
+            });
+
+            instance.geoObjects.add(objects);
+
+            if (features.length > 1) {
+                instance.setBounds(objects.getBounds(), {checkZoomRange: true, zoomMargin: 20});
+            }
+
+            box.data('map', {map: instance, objects: objects});
+
+            if (box.data('selected')) {
+                choose(box, box.data('selected'));
+            }
+        }).fail(function() {
+            element.addClass('d-none');
+
+            box.find('.ocn-cdek-map-button').remove();
+        });
+    }
+
+    function load(box) {
+        $.ajax({
+            url: ocnCdek.url + '&kind=' + box.data('kind'),
+            dataType: 'json',
+            success: function(json) {
+                if (json['error']) {
+                    box.find('.ocn-cdek-status').removeClass('text-muted').addClass('text-danger').text(json['error']);
+
+                    return;
+                }
+
+                var points = {};
+
+                for (var i in json['points']) {
+                    points[json['points'][i]['code']] = json['points'][i];
+                }
+
+                box.data('points', points);
+                box.data('title', json['title']);
+                box.data('selected', points[json['selected']] ? json['selected'] : '');
+
+                box.find('.ocn-cdek-status').remove();
+                box.find('.ocn-cdek-body').removeClass('d-none');
+
+                fill(box);
+                choose(box, box.data('selected'));
+            },
+            error: function(xhr, ajaxOptions, thrownError) {
+                box.find('.ocn-cdek-status').removeClass('text-muted').addClass('text-danger').text(thrownError);
+            }
+        });
+    }
+
+    function update() {
+        var form = $('#form-shipping-method');
+        var radio = form.find('input[name=\'shipping_method\']:checked');
+        var match = /^cdek\.(pvz|postamat)$/.exec(radio.val() || '');
+
+        form.find('.ocn-cdek-point').addClass('d-none').find('select').prop('disabled', true);
+
+        if (!match) {
+            return;
+        }
+
+        var box = form.find('.ocn-cdek-point[data-kind=\'' + match[1] + '\']');
+
+        if (!box.length) {
+            var html = '<div class="ocn-cdek-point ms-4 mb-3" data-kind="' + match[1] + '">';
+            html += '  <div class="ocn-cdek-status form-text text-muted">' + escape(ocnCdek.text.loading) + '</div>';
+            html += '  <div class="ocn-cdek-body d-none">';
+            html += '    <div class="input-group input-group-sm mb-1">';
+            html += '      <input type="search" placeholder="' + escape(ocnCdek.text.search) + '" class="form-control" autocomplete="off"/>';
+
+            if (ocnCdek.mapKey) {
+                html += '      <button type="button" class="btn btn-outline-secondary ocn-cdek-map-button"><i class="fa-solid fa-map-location-dot"></i> ' + escape(ocnCdek.text.map) + '</button>';
+            }
+
+            html += '    </div>';
+            html += '    <div class="ocn-cdek-map mb-1 d-none" style="height: 300px;"></div>';
+            html += '    <select name="ocn_cdek_point" size="6" class="form-select form-select-sm" aria-label="' + escape(ocnCdek.text.choose) + '"></select>';
+            html += '    <div class="invalid-feedback">' + escape(ocnCdek.text.error) + '</div>';
+            html += '    <div class="ocn-cdek-info form-text"></div>';
+            html += '  </div>';
+            html += '</div>';
+
+            box = $(html);
+
+            radio.closest('.form-check').after(box);
+
+            box.data('points', {});
+
+            load(box);
+        }
+
+        box.removeClass('d-none').find('select').prop('disabled', false);
+    }
+
+    $(document).on('shown.bs.modal', '#modal-shipping', update);
+    $(document).on('change', '#form-shipping-method input[name=\'shipping_method\']', update);
+
+    $(document).on('change', '.ocn-cdek-point select', function() {
+        choose($(this).closest('.ocn-cdek-point'), $(this).val() || '');
+    });
+
+    $(document).on('input', '.ocn-cdek-point input[type=\'search\']', function() {
+        fill($(this).closest('.ocn-cdek-point'));
+    });
+
+    $(document).on('click', '.ocn-cdek-map-button', function() {
+        map($(this).closest('.ocn-cdek-point'));
+    });
+
+    // The core sends the form on its own; a quote to a point without one is marked here,
+    // the server answers it with an error.
+    $(document).on('submit', '#form-shipping-method', function() {
+        var box = $(this).find('.ocn-cdek-point:not(.d-none)');
+
+        if (box.length && !box.data('selected')) {
+            box.find('select').addClass('is-invalid');
+        }
+    });
+})(jQuery);
+//--></script>

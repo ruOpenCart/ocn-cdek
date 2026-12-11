@@ -1,0 +1,409 @@
+<?php
+namespace Opencart\System\Library\Extension\OcnCdek;
+/**
+ * Class Cdek
+ *
+ * Client of the CDEK API v2: token, tariffs, cities, pickup points. Answers that do not change
+ * often are kept in the cache of OpenCart.
+ *
+ * @package Opencart\System\Library\Extension\OcnCdek
+ */
+class Cdek {
+	/**
+	 * API of the shop.
+	 */
+	public const URL = 'https://api.cdek.ru/v2/';
+
+	/**
+	 * Test environment: no parcels are sent, prices are close to real ones.
+	 */
+	public const TEST_URL = 'https://api.edu.cdek.ru/v2/';
+
+	/**
+	 * Public test account of the CDEK documentation for the test environment.
+	 */
+	public const TEST_ACCOUNT = 'wqGwiQx0gg8mLtiEKsUinjVSICCjtTEP';
+	public const TEST_SECRET = 'RmAmgvSgSl1yirlz9QupbzOJVqhCxcP5';
+
+	/**
+	 * Seconds a request waits for CDEK.
+	 */
+	private const TIMEOUT = 6;
+
+	private string $url;
+	private string $account;
+	private string $secret;
+	private \Opencart\System\Library\Cache $cache;
+
+	/**
+	 * Last error: message of CDEK or of the connection, '' if none.
+	 */
+	private string $error = '';
+
+	/**
+	 * Code of the last error: auth (keys not accepted), connection (no answer), api.
+	 */
+	private string $code = '';
+
+	/**
+	 * Constructor
+	 *
+	 * @param string                         $account
+	 * @param string                         $secret
+	 * @param bool                           $test  test environment; empty keys there are those of the test account
+	 * @param \Opencart\System\Library\Cache $cache
+	 */
+	public function __construct(string $account, string $secret, bool $test, \Opencart\System\Library\Cache $cache) {
+		$this->url = $test ? self::TEST_URL : self::URL;
+		$this->account = $test && $account === '' ? self::TEST_ACCOUNT : $account;
+		$this->secret = $test && $secret === '' ? self::TEST_SECRET : $secret;
+		$this->cache = $cache;
+	}
+
+	/**
+	 * Last error.
+	 *
+	 * @return string
+	 */
+	public function getError(): string {
+		return $this->error;
+	}
+
+	/**
+	 * Code of the last error: auth, connection, api or ''.
+	 *
+	 * @return string
+	 */
+	public function getErrorCode(): string {
+		return $this->code;
+	}
+
+	/**
+	 * Token of the account, from the cache while it lives.
+	 *
+	 * @param bool $fresh ask CDEK even if the cache has one
+	 *
+	 * @return string '' if CDEK did not give one
+	 */
+	public function getToken(bool $fresh = false): string {
+		if ($this->account === '' || $this->secret === '') {
+			$this->setError('auth', 'No keys');
+
+			return '';
+		}
+
+		$key = 'ocn_cdek.token.' . md5($this->url . $this->account . $this->secret);
+
+		if (!$fresh) {
+			$token = $this->cache->get($key);
+
+			if (is_string($token) && $token !== '') {
+				return $token;
+			}
+		}
+
+		$answer = $this->send('POST', 'oauth/token', http_build_query([
+			'grant_type'    => 'client_credentials',
+			'client_id'     => $this->account,
+			'client_secret' => $this->secret
+		]), 'application/x-www-form-urlencoded', '');
+
+		if ($answer === null) {
+			return '';
+		}
+
+		if (empty($answer['body']['access_token'])) {
+			$this->setError($answer['status'] == 401 || $answer['status'] == 400 ? 'auth' : 'api', (string)($answer['body']['error'] ?? 'HTTP ' . $answer['status']));
+
+			return '';
+		}
+
+		$this->cache->set($key, (string)$answer['body']['access_token'], max(60, (int)($answer['body']['expires_in'] ?? 3600) - 120));
+
+		return (string)$answer['body']['access_token'];
+	}
+
+	/**
+	 * Tariffs between two cities for one parcel.
+	 *
+	 * @param int                 $from    code of the city of CDEK
+	 * @param int                 $to      code of the city of CDEK
+	 * @param array<string, int>  $package weight (g), length, width, height (cm)
+	 *
+	 * @return ?array<int, array{tariff_code: int, delivery_sum: float, period_min: int, period_max: int, delivery_mode: int}> by tariff code; null if CDEK did not answer
+	 */
+	public function getTariffs(int $from, int $to, array $package): ?array {
+		$request = [
+			'type'          => 1,
+			'currency'      => 1,
+			'lang'          => 'rus',
+			'from_location' => ['code' => $from],
+			'to_location'   => ['code' => $to],
+			'packages'      => [array_map('intval', $package)]
+		];
+
+		$key = 'ocn_cdek.tariffs.' . md5($this->url . json_encode($request));
+
+		$tariffs = $this->cache->get($key);
+
+		if (is_array($tariffs)) {
+			return $tariffs;
+		}
+
+		$answer = $this->request('POST', 'calculator/tarifflist', $request);
+
+		if ($answer === null) {
+			return null;
+		}
+
+		$tariffs = [];
+
+		foreach ((array)($answer['tariff_codes'] ?? []) as $tariff) {
+			if (isset($tariff['tariff_code'], $tariff['delivery_sum'])) {
+				$tariffs[(int)$tariff['tariff_code']] = [
+					'tariff_code'   => (int)$tariff['tariff_code'],
+					'delivery_sum'  => (float)$tariff['delivery_sum'],
+					'period_min'    => (int)($tariff['period_min'] ?? 0),
+					'period_max'    => (int)($tariff['period_max'] ?? 0),
+					'delivery_mode' => (int)($tariff['delivery_mode'] ?? 0)
+				];
+			}
+		}
+
+		$this->cache->set($key, $tariffs, 1800);
+
+		return $tariffs;
+	}
+
+	/**
+	 * Cities of CDEK by postal code or by name.
+	 *
+	 * @param array<string, string> $filter postal_code, city, country_codes
+	 *
+	 * @return ?array<int, array<string, mixed>> null if CDEK did not answer
+	 */
+	public function getCities(array $filter): ?array {
+		$filter = array_filter($filter, fn($value): bool => $value !== '');
+
+		$key = 'ocn_cdek.cities.' . md5($this->url . json_encode($filter));
+
+		$cities = $this->cache->get($key);
+
+		if (is_array($cities)) {
+			return $cities;
+		}
+
+		$answer = $this->request('GET', 'location/cities', $filter + ['size' => 20]);
+
+		if ($answer === null) {
+			return null;
+		}
+
+		$cities = array_values(array_filter($answer, 'is_array'));
+
+		$this->cache->set($key, $cities, 86400);
+
+		return $cities;
+	}
+
+	/**
+	 * Cities of CDEK whose name starts with the text: for the choice of the city of sending.
+	 *
+	 * @param string $name
+	 * @param string $country ISO code
+	 *
+	 * @return ?array<int, array{code: int, name: string}>
+	 */
+	public function suggestCities(string $name, string $country = 'RU'): ?array {
+		$answer = $this->request('GET', 'location/suggest/cities', ['name' => $name, 'country_code' => $country]);
+
+		if ($answer === null) {
+			return null;
+		}
+
+		$cities = [];
+
+		foreach ($answer as $city) {
+			if (isset($city['code'], $city['full_name'])) {
+				$cities[] = ['code' => (int)$city['code'], 'name' => (string)$city['full_name']];
+			}
+		}
+
+		return $cities;
+	}
+
+	/**
+	 * Points of a city that give parcels out.
+	 *
+	 * @param int    $city_code
+	 * @param string $type PVZ or POSTAMAT
+	 *
+	 * @return ?array<int, array<string, mixed>> null if CDEK did not answer
+	 */
+	public function getPoints(int $city_code, string $type): ?array {
+		$type = $type == 'POSTAMAT' ? 'POSTAMAT' : 'PVZ';
+
+		$key = 'ocn_cdek.points.' . md5($this->url) . '.' . $city_code . '.' . strtolower($type);
+
+		$points = $this->cache->get($key);
+
+		if (is_array($points)) {
+			return $points;
+		}
+
+		$answer = $this->request('GET', 'deliverypoints', ['city_code' => $city_code, 'type' => $type, 'is_handout' => 'true']);
+
+		if ($answer === null) {
+			return null;
+		}
+
+		$points = [];
+
+		foreach ($answer as $point) {
+			if (!is_array($point) || empty($point['code']) || ($point['status'] ?? 'ACTIVE') != 'ACTIVE') {
+				continue;
+			}
+
+			$points[] = [
+				'code'      => (string)$point['code'],
+				'type'      => (string)($point['type'] ?? $type),
+				'address'   => (string)($point['location']['address'] ?? ''),
+				'metro'     => (string)($point['nearest_metro_station'] ?? ''),
+				'work_time' => (string)($point['work_time'] ?? ''),
+				'note'      => (string)($point['address_comment'] ?? ''),
+				'weight'    => (float)($point['weight_max'] ?? 0),
+				'cod'       => !empty($point['allowed_cod']),
+				'latitude'  => (float)($point['location']['latitude'] ?? 0),
+				'longitude' => (float)($point['location']['longitude'] ?? 0)
+			];
+		}
+
+		usort($points, fn(array $a, array $b): int => strnatcasecmp($a['address'], $b['address']));
+
+		$this->cache->set($key, $points, 3600);
+
+		return $points;
+	}
+
+	/**
+	 * Request with the token; a token CDEK no longer takes is asked again once.
+	 *
+	 * @param string               $method
+	 * @param string               $path
+	 * @param array<string, mixed> $data query of GET, JSON body of POST
+	 *
+	 * @return ?array<mixed> answer; null on error
+	 */
+	private function request(string $method, string $path, array $data): ?array {
+		for ($attempt = 0; $attempt < 2; $attempt++) {
+			$token = $this->getToken($attempt > 0);
+
+			if ($token === '') {
+				return null;
+			}
+
+			if ($method == 'GET') {
+				$answer = $this->send('GET', $path . '?' . http_build_query($data), '', '', $token);
+			} else {
+				$answer = $this->send('POST', $path, (string)json_encode($data, JSON_UNESCAPED_UNICODE), 'application/json', $token);
+			}
+
+			if ($answer === null) {
+				return null;
+			}
+
+			if ($answer['status'] != 401) {
+				break;
+			}
+		}
+
+		if ($answer['status'] >= 400 || !is_array($answer['body'])) {
+			$messages = [];
+
+			foreach ((array)($answer['body']['errors'] ?? $answer['body']['requests'][0]['errors'] ?? []) as $error) {
+				$messages[] = (string)($error['message'] ?? $error['code'] ?? '');
+			}
+
+			$this->setError($answer['status'] == 401 ? 'auth' : 'api', $messages ? implode('; ', $messages) : 'HTTP ' . $answer['status']);
+
+			return null;
+		}
+
+		// Some answers carry errors with status 200.
+		if (!empty($answer['body']['errors']) && !isset($answer['body']['tariff_codes'])) {
+			$this->setError('api', implode('; ', array_map(fn($error): string => (string)($error['message'] ?? ''), (array)$answer['body']['errors'])));
+
+			return null;
+		}
+
+		$this->error = '';
+		$this->code = '';
+
+		return $answer['body'];
+	}
+
+	/**
+	 * One HTTP request.
+	 *
+	 * @param string $method
+	 * @param string $path
+	 * @param string $body
+	 * @param string $type  content type of the body
+	 * @param string $token
+	 *
+	 * @return ?array{status: int, body: mixed} null if there is no answer
+	 */
+	private function send(string $method, string $path, string $body, string $type, string $token): ?array {
+		$headers = ['Accept: application/json'];
+
+		if ($type !== '') {
+			$headers[] = 'Content-Type: ' . $type;
+		}
+
+		if ($token !== '') {
+			$headers[] = 'Authorization: Bearer ' . $token;
+		}
+
+		$curl = curl_init($this->url . $path);
+
+		curl_setopt_array($curl, [
+			CURLOPT_RETURNTRANSFER => true,
+			CURLOPT_HTTPHEADER     => $headers,
+			CURLOPT_CONNECTTIMEOUT => self::TIMEOUT,
+			CURLOPT_TIMEOUT        => self::TIMEOUT,
+			CURLOPT_SSL_VERIFYPEER => true,
+			CURLOPT_SSL_VERIFYHOST => 2,
+			CURLOPT_USERAGENT      => 'OpenCart/' . (defined('VERSION') ? VERSION : '4') . ' ocn_cdek'
+		]);
+
+		if ($method == 'POST') {
+			curl_setopt($curl, CURLOPT_POST, true);
+			curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
+		}
+
+		$response = curl_exec($curl);
+		$status = (int)curl_getinfo($curl, CURLINFO_HTTP_CODE);
+		$error = curl_error($curl);
+
+		curl_close($curl);
+
+		if ($response === false || $status == 0) {
+			$this->setError('connection', $error !== '' ? $error : 'No answer');
+
+			return null;
+		}
+
+		return ['status' => $status, 'body' => json_decode((string)$response, true)];
+	}
+
+	/**
+	 * @param string $code
+	 * @param string $message
+	 *
+	 * @return void
+	 */
+	private function setError(string $code, string $message): void {
+		$this->code = $code;
+		$this->error = $message;
+	}
+}
