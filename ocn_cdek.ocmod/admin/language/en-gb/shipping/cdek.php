@@ -53,7 +53,7 @@ $_['entry_height']         = 'Height';
 
 // Help
 $_['help_test']            = 'Prices from the CDEK test environment: close to real ones, no keys needed, without them the test account of the CDEK documentation is used. For a working shop turn it off and give your keys.';
-$_['help_account']         = 'CDEK sends the keys of the integration by e-mail once the contract of an online shop is signed, they are also in the integration section of the CDEK account.';
+$_['help_account']         = 'Account and Secure password of the keys of the integration. CDEK sends the keys by e-mail once the contract of an online shop is signed, they are also in the integration section of the CDEK account.';
 $_['help_from']            = 'City of the warehouse or the CDEK point the parcels go from. Start typing and choose the city from the list.';
 $_['help_map_key']         = 'Key of the JavaScript API and HTTP Geocoder from the Yandex developer dashboard (developer.tech.yandex.ru). With it the list of points gets an On the map button. Empty: the list only.';
 $_['help_tariff']          = 'Choose a CDEK tariff for each way. The buyer sees only the ways CDEK can deliver to the city. For a pickup point and a parcel locker the buyer chooses the point in the checkout, it goes into the name of the shipping method of the order.';

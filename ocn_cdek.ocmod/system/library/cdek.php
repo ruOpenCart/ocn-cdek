@@ -4,7 +4,8 @@ namespace Opencart\System\Library\Extension\OcnCdek;
  * Class Cdek
  *
  * Client of the CDEK API v2: token, tariffs, cities, pickup points. Answers that do not change
- * often are kept in the cache of OpenCart.
+ * often are kept in the cache of OpenCart, wrapped in ['data' => …]: the cache gives [] for a key
+ * it does not have.
  *
  * @package Opencart\System\Library\Extension\OcnCdek
  */
@@ -144,10 +145,10 @@ class Cdek {
 
 		$key = 'ocn_cdek.tariffs.' . md5($this->url . json_encode($request));
 
-		$tariffs = $this->cache->get($key);
+		$cached = $this->cache->get($key);
 
-		if (is_array($tariffs)) {
-			return $tariffs;
+		if (isset($cached['data']) && is_array($cached['data'])) {
+			return $cached['data'];
 		}
 
 		$answer = $this->request('POST', 'calculator/tarifflist', $request);
@@ -170,7 +171,7 @@ class Cdek {
 			}
 		}
 
-		$this->cache->set($key, $tariffs, 1800);
+		$this->cache->set($key, ['data' => $tariffs], 1800);
 
 		return $tariffs;
 	}
@@ -187,10 +188,10 @@ class Cdek {
 
 		$key = 'ocn_cdek.cities.' . md5($this->url . json_encode($filter));
 
-		$cities = $this->cache->get($key);
+		$cached = $this->cache->get($key);
 
-		if (is_array($cities)) {
-			return $cities;
+		if (isset($cached['data']) && is_array($cached['data'])) {
+			return $cached['data'];
 		}
 
 		$answer = $this->request('GET', 'location/cities', $filter + ['size' => 20]);
@@ -201,7 +202,7 @@ class Cdek {
 
 		$cities = array_values(array_filter($answer, 'is_array'));
 
-		$this->cache->set($key, $cities, 86400);
+		$this->cache->set($key, ['data' => $cities], 86400);
 
 		return $cities;
 	}
@@ -245,10 +246,10 @@ class Cdek {
 
 		$key = 'ocn_cdek.points.' . md5($this->url) . '.' . $city_code . '.' . strtolower($type);
 
-		$points = $this->cache->get($key);
+		$cached = $this->cache->get($key);
 
-		if (is_array($points)) {
-			return $points;
+		if (isset($cached['data']) && is_array($cached['data'])) {
+			return $cached['data'];
 		}
 
 		$answer = $this->request('GET', 'deliverypoints', ['city_code' => $city_code, 'type' => $type, 'is_handout' => 'true']);
@@ -278,9 +279,9 @@ class Cdek {
 			];
 		}
 
-		usort($points, fn(array $a, array $b): int => strnatcasecmp($a['address'], $b['address']));
+		usort($points, fn(array $a, array $b): int => strnatcmp(mb_strtolower($a['address']), mb_strtolower($b['address'])));
 
-		$this->cache->set($key, $points, 3600);
+		$this->cache->set($key, ['data' => $points], 3600);
 
 		return $points;
 	}
