@@ -1,6 +1,6 @@
 <?php
 // Heading
-$_['heading_title']        = 'СДЭК';
+$_['heading_title']        = 'OCN: СДЭК';
 
 // Text
 $_['text_extension']       = 'Расширения';

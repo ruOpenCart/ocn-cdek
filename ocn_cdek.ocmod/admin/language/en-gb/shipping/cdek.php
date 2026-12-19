@@ -1,6 +1,6 @@
 <?php
 // Heading
-$_['heading_title']        = 'CDEK';
+$_['heading_title']        = 'OCN: CDEK';
 
 // Text
 $_['text_extension']       = 'Extensions';
