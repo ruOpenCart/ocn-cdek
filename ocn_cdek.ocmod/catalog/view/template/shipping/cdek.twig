@@ -1,5 +1,5 @@
 <script type="text/javascript"><!--
-(function($) {
+(function() {
     if (window.ocnCdek) {
         return;
     }
@@ -19,42 +19,74 @@
         }
     };
 
+    // Works with any theme: no jQuery and no Bootstrap events. The list of quotes is a
+    // form #form-shipping-method with radio buttons shipping_method, the default theme and
+    // AI Simple both build it on the fly, so the script watches for it to appear.
+    // Bootstrap 5 and 6 classes are both set, the classes ocn-cdek-* are for theme styles.
+    var state = new WeakMap();
+    var seen = new WeakSet();
+
     function escape(value) {
-        return $('<div/>').text(value == null ? '' : String(value)).html();
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function(c) {
+            return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;'}[c];
+        });
+    }
+
+    function data(box) {
+        return state.get(box);
+    }
+
+    function form() {
+        return document.getElementById('form-shipping-method');
+    }
+
+    function radioFor(kind) {
+        var element = form();
+
+        return element ? element.querySelector('input[name="shipping_method"][value="cdek.' + kind + '"]') : null;
     }
 
     // Name of the quote with the point, as the server writes it into the order.
     function label(box) {
-        var radio = $('#form-shipping-method input[name=\'shipping_method\'][value=\'cdek.' + box.data('kind') + '\']');
-        var element = $('label[for=\'' + radio.attr('id') + '\']');
+        var item = data(box);
+        var radio = radioFor(box.dataset.kind);
+        var element = radio && radio.id ? document.querySelector('label[for="' + radio.id + '"]') : null;
 
-        if (element.data('ocn-cdek-price') === undefined) {
-            var text = element.text();
-
-            element.data('ocn-cdek-price', text.substring(text.lastIndexOf(' - ') + 3));
+        if (!element) {
+            return;
         }
 
-        var point = box.data('points')[box.data('selected')];
+        if (element.dataset.ocnCdekPrice === undefined) {
+            var text = element.textContent;
 
-        element.text(box.data('title') + (point ? ': ' + point.code + ', ' + point.address : '') + ' - ' + element.data('ocn-cdek-price'));
+            element.dataset.ocnCdekPrice = text.substring(text.lastIndexOf(' - ') + 3);
+        }
+
+        var point = item.points[item.selected];
+
+        element.textContent = item.title + (point ? ': ' + point.code + ', ' + point.address : '') + ' - ' + element.dataset.ocnCdekPrice;
     }
 
     function choose(box, code) {
-        var points = box.data('points');
+        var item = data(box);
+        var points = item.points;
+        var select = box.querySelector('select');
 
-        box.data('selected', points[code] ? code : '');
+        item.selected = points[code] ? code : '';
 
-        var select = box.find('select');
+        select.classList.remove('is-invalid');
 
-        select.removeClass('is-invalid');
-
-        if (points[code] && !select.find('option[value=\'' + code.replace(/'/g, '') + '\']').length) {
-            box.find('input[type=\'search\']').val('');
+        if (points[code] && !Array.prototype.some.call(select.options, function(option) { return option.value === code; })) {
+            box.querySelector('input[type="search"]').value = '';
 
             fill(box);
         }
 
-        select.val(points[code] ? code : null);
+        if (points[code]) {
+            select.value = code;
+        } else {
+            select.selectedIndex = -1;
+        }
 
         var info = '';
 
@@ -66,74 +98,77 @@
             }
         }
 
-        box.find('.ocn-cdek-info').html(info);
+        box.querySelector('.ocn-cdek-info').innerHTML = info;
 
         label(box);
 
-        var map = box.data('map');
+        var map = item.map;
 
         if (map && points[code]) {
-            if (box.data('mark') !== undefined) {
-                map.objects.objects.setObjectOptions(box.data('mark'), {preset: 'islands#greenDotIcon'});
+            if (item.mark !== undefined) {
+                map.objects.objects.setObjectOptions(item.mark, {preset: 'islands#greenDotIcon'});
             }
 
             map.objects.objects.setObjectOptions(code, {preset: 'islands#redDotIcon'});
 
-            box.data('mark', code);
+            item.mark = code;
 
             map.map.setCenter([points[code].latitude, points[code].longitude], Math.max(map.map.getZoom(), 14), {duration: 300});
         }
     }
 
     function fill(box) {
-        var filter = $.trim(box.find('input[type=\'search\']').val()).toLowerCase();
-        var select = box.find('select');
-        var points = box.data('points');
+        var item = data(box);
+        var filter = box.querySelector('input[type="search"]').value.trim().toLowerCase();
+        var select = box.querySelector('select');
         var html = '';
 
-        for (var code in points) {
-            var point = points[code];
+        for (var code in item.points) {
+            var point = item.points[code];
             var text = point.address + (point.metro ? ' · ' + point.metro : '') + ' (' + point.code + ')';
 
-            if (!filter || text.toLowerCase().indexOf(filter) != -1 || code == box.data('selected')) {
+            if (!filter || text.toLowerCase().indexOf(filter) != -1 || code == item.selected) {
                 html += '<option value="' + escape(code) + '">' + escape(text) + '</option>';
             }
         }
 
-        select.html(html || '<option value="" disabled>' + escape(ocnCdek.text.nothing) + '</option>');
+        select.innerHTML = html || '<option value="" disabled>' + escape(ocnCdek.text.nothing) + '</option>';
 
-        if (box.data('selected')) {
-            select.val(box.data('selected'));
+        if (item.selected) {
+            select.value = item.selected;
         }
     }
 
+    function loadMap() {
+        if (!ocnCdek.mapLoad) {
+            ocnCdek.mapLoad = new Promise(function(resolve, reject) {
+                var script = document.createElement('script');
+
+                script.src = ocnCdek.mapUrl + encodeURIComponent(ocnCdek.mapKey);
+                script.onload = function() {
+                    window.ymaps.ready(resolve);
+                };
+                script.onerror = reject;
+
+                document.head.appendChild(script);
+            });
+        }
+
+        return ocnCdek.mapLoad;
+    }
+
     function map(box) {
-        var element = box.find('.ocn-cdek-map');
+        var item = data(box);
+        var element = box.querySelector('.ocn-cdek-map');
 
-        element.toggleClass('d-none');
+        element.hidden = !element.hidden;
 
-        if (element.hasClass('d-none') || box.data('map')) {
+        if (element.hidden || item.map) {
             return;
         }
 
-        if (!ocnCdek.mapLoad) {
-            ocnCdek.mapLoad = $.Deferred();
-
-            var script = document.createElement('script');
-
-            script.src = ocnCdek.mapUrl + encodeURIComponent(ocnCdek.mapKey);
-            script.onload = function() {
-                ymaps.ready(ocnCdek.mapLoad.resolve);
-            };
-            script.onerror = function() {
-                ocnCdek.mapLoad.reject();
-            };
-
-            document.head.appendChild(script);
-        }
-
-        ocnCdek.mapLoad.done(function() {
-            var points = box.data('points');
+        loadMap().then(function() {
+            var points = item.points;
             var features = [];
 
             for (var code in points) {
@@ -150,7 +185,7 @@
                 });
             }
 
-            var instance = new ymaps.Map(element.get(0), {center: features.length ? features[0].geometry.coordinates : [55.75, 37.62], zoom: 11, controls: ['zoomControl', 'geolocationControl']});
+            var instance = new ymaps.Map(element, {center: features.length ? features[0].geometry.coordinates : [55.75, 37.62], zoom: 11, controls: ['zoomControl', 'geolocationControl']});
             var objects = new ymaps.ObjectManager({clusterize: true, gridSize: 64});
 
             objects.objects.options.set('preset', 'islands#greenDotIcon');
@@ -166,118 +201,187 @@
                 instance.setBounds(objects.getBounds(), {checkZoomRange: true, zoomMargin: 20});
             }
 
-            box.data('map', {map: instance, objects: objects});
+            item.map = {map: instance, objects: objects};
 
-            if (box.data('selected')) {
-                choose(box, box.data('selected'));
+            if (item.selected) {
+                choose(box, item.selected);
             }
-        }).fail(function() {
-            element.addClass('d-none');
+        }, function() {
+            element.hidden = true;
 
-            box.find('.ocn-cdek-map-button').remove();
+            var button = box.querySelector('.ocn-cdek-map-button');
+
+            if (button) {
+                button.remove();
+            }
         });
+    }
+
+    function failed(box, message) {
+        var status = box.querySelector('.ocn-cdek-status');
+
+        status.classList.remove('text-muted');
+        status.classList.add('text-danger', 'fg-danger');
+        status.textContent = message;
     }
 
     function load(box) {
-        $.ajax({
-            url: ocnCdek.url + '&kind=' + box.data('kind'),
-            dataType: 'json',
-            success: function(json) {
-                if (json['error']) {
-                    box.find('.ocn-cdek-status').removeClass('text-muted').addClass('text-danger').text(json['error']);
-
-                    return;
-                }
-
-                var points = {};
-
-                for (var i in json['points']) {
-                    points[json['points'][i]['code']] = json['points'][i];
-                }
-
-                box.data('points', points);
-                box.data('title', json['title']);
-                box.data('selected', points[json['selected']] ? json['selected'] : '');
-
-                box.find('.ocn-cdek-status').remove();
-                box.find('.ocn-cdek-body').removeClass('d-none');
-
-                fill(box);
-                choose(box, box.data('selected'));
-            },
-            error: function(xhr, ajaxOptions, thrownError) {
-                box.find('.ocn-cdek-status').removeClass('text-muted').addClass('text-danger').text(thrownError);
+        fetch(ocnCdek.url + '&kind=' + encodeURIComponent(box.dataset.kind), {headers: {'X-Requested-With': 'XMLHttpRequest'}}).then(function(response) {
+            if (!response.ok) {
+                throw new Error(response.status + ' ' + response.statusText);
             }
+
+            return response.json();
+        }).then(function(json) {
+            if (json['error']) {
+                failed(box, json['error']);
+
+                return;
+            }
+
+            var item = data(box);
+            var points = {};
+
+            for (var i in json['points']) {
+                points[json['points'][i]['code']] = json['points'][i];
+            }
+
+            item.points = points;
+            item.title = json['title'];
+            item.selected = points[json['selected']] ? json['selected'] : '';
+
+            box.querySelector('.ocn-cdek-status').remove();
+            box.querySelector('.ocn-cdek-body').hidden = false;
+
+            fill(box);
+            choose(box, item.selected);
+        }).catch(function(error) {
+            failed(box, error.message);
         });
     }
 
-    function update() {
-        var form = $('#form-shipping-method');
-        var radio = form.find('input[name=\'shipping_method\']:checked');
-        var match = /^cdek\.(pvz|postamat)$/.exec(radio.val() || '');
+    function create(kind) {
+        var html = '<div class="ocn-cdek-point ms-4 mb-3" data-kind="' + kind + '">';
+        html += '  <div class="ocn-cdek-status form-text text-muted">' + escape(ocnCdek.text.loading) + '</div>';
+        html += '  <div class="ocn-cdek-body" hidden>';
+        html += '    <div class="ocn-cdek-search input-group input-group-sm mb-1">';
+        html += '      <input type="search" placeholder="' + escape(ocnCdek.text.search) + '" aria-label="' + escape(ocnCdek.text.search) + '" class="form-control" autocomplete="off"/>';
 
-        form.find('.ocn-cdek-point').addClass('d-none').find('select').prop('disabled', true);
+        if (ocnCdek.mapKey) {
+            html += '      <button type="button" class="ocn-cdek-map-button btn btn-outline-secondary btn-outline theme-secondary"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i> ' + escape(ocnCdek.text.map) + '</button>';
+        }
+
+        html += '    </div>';
+        html += '    <div class="ocn-cdek-map mb-1" style="height: 300px;" hidden></div>';
+        html += '    <select name="ocn_cdek_point" size="6" class="ocn-cdek-select form-control form-control-sm" aria-label="' + escape(ocnCdek.text.choose) + '"></select>';
+        html += '    <div class="invalid-feedback">' + escape(ocnCdek.text.error) + '</div>';
+        html += '    <div class="ocn-cdek-info form-text"></div>';
+        html += '  </div>';
+        html += '</div>';
+
+        var wrap = document.createElement('div');
+
+        wrap.innerHTML = html;
+
+        var box = wrap.firstElementChild;
+
+        state.set(box, {points: {}, selected: '', title: ''});
+
+        return box;
+    }
+
+    function update() {
+        var element = form();
+
+        if (!element) {
+            return;
+        }
+
+        var radio = element.querySelector('input[name="shipping_method"]:checked');
+        var match = /^cdek\.(pvz|postamat)$/.exec(radio ? radio.value : '');
+
+        element.querySelectorAll('.ocn-cdek-point').forEach(function(box) {
+            box.hidden = true;
+            box.querySelector('select').disabled = true;
+        });
 
         if (!match) {
             return;
         }
 
-        var box = form.find('.ocn-cdek-point[data-kind=\'' + match[1] + '\']');
+        var box = element.querySelector('.ocn-cdek-point[data-kind="' + match[1] + '"]');
 
-        if (!box.length) {
-            var html = '<div class="ocn-cdek-point ms-4 mb-3" data-kind="' + match[1] + '">';
-            html += '  <div class="ocn-cdek-status form-text text-muted">' + escape(ocnCdek.text.loading) + '</div>';
-            html += '  <div class="ocn-cdek-body d-none">';
-            html += '    <div class="input-group input-group-sm mb-1">';
-            html += '      <input type="search" placeholder="' + escape(ocnCdek.text.search) + '" class="form-control" autocomplete="off"/>';
+        if (!box) {
+            box = create(match[1]);
 
-            if (ocnCdek.mapKey) {
-                html += '      <button type="button" class="btn btn-outline-secondary ocn-cdek-map-button"><i class="fa-solid fa-map-location-dot"></i> ' + escape(ocnCdek.text.map) + '</button>';
-            }
+            // The default theme wraps a quote in .form-check, other themes in their own block.
+            var row = radio.closest('.form-check') || radio.parentElement;
 
-            html += '    </div>';
-            html += '    <div class="ocn-cdek-map mb-1 d-none" style="height: 300px;"></div>';
-            html += '    <select name="ocn_cdek_point" size="6" class="form-select form-select-sm" aria-label="' + escape(ocnCdek.text.choose) + '"></select>';
-            html += '    <div class="invalid-feedback">' + escape(ocnCdek.text.error) + '</div>';
-            html += '    <div class="ocn-cdek-info form-text"></div>';
-            html += '  </div>';
-            html += '</div>';
-
-            box = $(html);
-
-            radio.closest('.form-check').after(box);
-
-            box.data('points', {});
+            row.after(box);
 
             load(box);
         }
 
-        box.removeClass('d-none').find('select').prop('disabled', false);
+        box.hidden = false;
+        box.querySelector('select').disabled = false;
     }
 
-    $(document).on('shown.bs.modal', '#modal-shipping', update);
-    $(document).on('change', '#form-shipping-method input[name=\'shipping_method\']', update);
+    function scan() {
+        var element = form();
 
-    $(document).on('change', '.ocn-cdek-point select', function() {
-        choose($(this).closest('.ocn-cdek-point'), $(this).val() || '');
-    });
+        if (element && !seen.has(element)) {
+            seen.add(element);
 
-    $(document).on('input', '.ocn-cdek-point input[type=\'search\']', function() {
-        fill($(this).closest('.ocn-cdek-point'));
-    });
+            update();
+        }
+    }
 
-    $(document).on('click', '.ocn-cdek-map-button', function() {
-        map($(this).closest('.ocn-cdek-point'));
-    });
+    new MutationObserver(scan).observe(document.body, {childList: true, subtree: true});
 
-    // The core sends the form on its own; a quote to a point without one is marked here,
-    // the server answers it with an error.
-    $(document).on('submit', '#form-shipping-method', function() {
-        var box = $(this).find('.ocn-cdek-point:not(.d-none)');
+    scan();
 
-        if (box.length && !box.data('selected')) {
-            box.find('select').addClass('is-invalid');
+    document.addEventListener('change', function(e) {
+        var target = e.target;
+
+        if (!(target instanceof Element) || !target.closest('#form-shipping-method')) {
+            return;
+        }
+
+        if (target.matches('input[name="shipping_method"]')) {
+            update();
+        } else if (target.matches('.ocn-cdek-point select')) {
+            choose(target.closest('.ocn-cdek-point'), target.value || '');
         }
     });
-})(jQuery);
+
+    document.addEventListener('input', function(e) {
+        if (e.target instanceof Element && e.target.matches('.ocn-cdek-point input[type="search"]')) {
+            fill(e.target.closest('.ocn-cdek-point'));
+        }
+    });
+
+    document.addEventListener('click', function(e) {
+        var button = e.target instanceof Element ? e.target.closest('.ocn-cdek-map-button') : null;
+
+        if (button) {
+            map(button.closest('.ocn-cdek-point'));
+        }
+    });
+
+    // The theme sends the form on its own; a quote to a point without one is marked here,
+    // the server answers it with an error.
+    document.addEventListener('submit', function(e) {
+        if (!(e.target instanceof Element) || e.target.id !== 'form-shipping-method') {
+            return;
+        }
+
+        var box = Array.prototype.find.call(e.target.querySelectorAll('.ocn-cdek-point'), function(element) {
+            return !element.hidden;
+        });
+
+        if (box && !data(box).selected) {
+            box.querySelector('select').classList.add('is-invalid');
+        }
+    }, true);
+})();
 //--></script>
