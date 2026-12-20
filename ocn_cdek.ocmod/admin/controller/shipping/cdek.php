@@ -9,13 +9,28 @@ namespace Opencart\Admin\Controller\Extension\OcnCdek\Shipping;
  * @package Opencart\Admin\Controller\Extension\OcnCdek\Shipping
  */
 class Cdek extends \Opencart\System\Engine\Controller {
+	private const ROUTE = 'extension/ocn_cdek/shipping/cdek';
+	private const HISTORY_KIND = 'cdek';
+	private const HISTORY_SOURCE = [
+		'type' => 'setting',
+		'group' => 'shipping_cdek',
+		'stores' => false,
+		'ignore' => ['shipping_cdek_account', 'shipping_cdek_secret', 'shipping_cdek_map_key']
+	];
+
 	/**
 	 * Index
 	 *
 	 * @return void
 	 */
 	public function index(): void {
-		$this->load->language('extension/ocn_cdek/shipping/cdek');
+		$this->load->language(self::ROUTE);
+		$this->load->language('extension/ocn_cdek/kit/settings_history');
+
+		if ($this->user->hasPermission('modify', self::ROUTE)) {
+			$this->load->model('extension/ocn_cdek/kit/setup');
+			$this->model_extension_ocn_cdek_kit_setup->ensure();
+		}
 
 		$this->document->setTitle($this->language->get('heading_title'));
 
@@ -68,6 +83,13 @@ class Cdek extends \Opencart\System\Engine\Controller {
 		$data['geo_zones'] = $this->model_localisation_geo_zone->getGeoZones();
 
 		$data['user_token'] = $this->session->data['user_token'];
+
+		$this->load->model('extension/ocn_cdek/kit/version');
+		$data['version_panel'] = $this->model_extension_ocn_cdek_kit_version->panel(self::ROUTE);
+		$data['settings_history_url'] = $this->url->link(self::ROUTE . '.settingsHistory', $token);
+		$view = DIR_EXTENSION . 'ocn_cdek/admin/view/';
+		$data['settings_history_revision'] = filemtime($view . 'javascript/kit/settings-history.js');
+		$this->document->addStyle('../extension/ocn_cdek/admin/view/stylesheet/kit/settings-history.css?v=' . filemtime($view . 'stylesheet/kit/settings-history.css'));
 
 		$data['header'] = $this->load->controller('common/header');
 		$data['column_left'] = $this->load->controller('common/column_left');
@@ -163,8 +185,11 @@ class Cdek extends \Opencart\System\Engine\Controller {
 		if (!isset($json['error'])) {
 			$this->load->model('setting/setting');
 
+			$this->load->model('extension/ocn_cdek/kit/settings_history');
+			$before = $this->model_extension_ocn_cdek_kit_settings_history->read(self::HISTORY_KIND, 0, self::HISTORY_SOURCE);
 			$this->model_setting_setting->editSetting('shipping_cdek', $setting);
 
+			$this->model_extension_ocn_cdek_kit_settings_history->record(self::HISTORY_KIND, 0, $before, self::HISTORY_SOURCE);
 			$json['success'] = $this->language->get('text_success') . ($warning !== '' ? ' ' . $warning : '');
 		}
 
@@ -215,6 +240,8 @@ class Cdek extends \Opencart\System\Engine\Controller {
 			$this->model_setting_event->addEvent($event);
 		}
 
+		$this->load->model('extension/ocn_cdek/kit/setup');
+		$this->model_extension_ocn_cdek_kit_setup->install();
 		$this->load->model('setting/setting');
 
 		$this->model_setting_setting->editSetting('shipping_cdek', $config['ocn_cdek_settings']);
@@ -235,6 +262,9 @@ class Cdek extends \Opencart\System\Engine\Controller {
 		foreach ($this->getPackageConfig()['ocn_cdek_events'] as $event) {
 			$this->model_setting_event->deleteEventByCode($event['code']);
 		}
+
+		$this->load->model('extension/ocn_cdek/kit/setup');
+		$this->model_extension_ocn_cdek_kit_setup->uninstall();
 	}
 
 	/**
@@ -248,5 +278,33 @@ class Cdek extends \Opencart\System\Engine\Controller {
 		require DIR_EXTENSION . 'ocn_cdek/system/config/cdek.php';
 
 		return $_;
+	}
+
+	public function settingsHistory(): void {
+		$this->load->model('extension/ocn_cdek/kit/settings_history');
+		// Backups never supply credentials. Retain the keys currently saved on this store.
+		$this->load->model('setting/setting');
+		$current = $this->model_setting_setting->getSetting(self::HISTORY_SOURCE['group'], 0);
+		$keys = array_intersect_key($current, array_flip(self::HISTORY_SOURCE['ignore']));
+
+		$this->model_extension_ocn_cdek_kit_settings_history->handle(self::HISTORY_KIND, self::HISTORY_SOURCE + [
+			'validate' => function (array $data, int $id) use ($keys): array {
+				if (!empty($data['shipping_cdek_status']) && empty($data['shipping_cdek_test'])) {
+					if (empty($keys['shipping_cdek_account']) || empty($keys['shipping_cdek_secret'])) {
+						return [$this->language->get('error_restore_keys')];
+					}
+				}
+
+				return [];
+			},
+			'write' => function (array $data, int $id) use ($keys): void {
+				$this->model_setting_setting->editSetting(self::HISTORY_SOURCE['group'], $keys + $data, $id);
+			}
+		]);
+	}
+
+	public function release(): void {
+		$this->load->model('extension/ocn_cdek/kit/version');
+		$this->model_extension_ocn_cdek_kit_version->endpoint(self::ROUTE);
 	}
 }
