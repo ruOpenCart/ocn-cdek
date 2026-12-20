@@ -143,7 +143,8 @@ class Cdek {
 			'packages'      => [array_map('intval', $package)]
 		];
 
-		$key = 'ocn_cdek.tariffs.' . md5($this->url . json_encode($request));
+		// Different contracts may have different rates for the same shipment.
+		$key = 'ocn_cdek.tariffs.' . md5($this->url . $this->account . ':' . json_encode($request));
 
 		$cached = $this->cache->get($key);
 
@@ -386,7 +387,7 @@ class Cdek {
 		$status = (int)curl_getinfo($curl, CURLINFO_HTTP_CODE);
 		$error = curl_error($curl);
 
-		curl_close($curl);
+		unset($curl);
 
 		if ($response === false || $status == 0) {
 			$this->setError('connection', $error !== '' ? $error : 'No answer');
