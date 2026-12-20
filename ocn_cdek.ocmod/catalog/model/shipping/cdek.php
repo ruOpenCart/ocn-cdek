@@ -100,6 +100,11 @@ class Cdek extends \Opencart\System\Engine\Model {
 			}
 
 			$tariff = $tariffs[$code];
+			$cost = $this->getCost($tariff['delivery_sum']);
+
+			if ($cost === null) {
+				continue;
+			}
 
 			$title = $this->language->get('text_' . $kind);
 
@@ -111,7 +116,7 @@ class Cdek extends \Opencart\System\Engine\Model {
 
 			$quotes[$kind] = [
 				'title'       => $title,
-				'cost'        => $this->getCost($tariff['delivery_sum']),
+				'cost'        => $cost,
 				'city_code'   => $to,
 				'tariff_code' => $code
 			];
@@ -317,9 +322,9 @@ class Cdek extends \Opencart\System\Engine\Model {
 	 *
 	 * @param float $sum
 	 *
-	 * @return float
+	 * @return ?float Null when no reliable price can be quoted.
 	 */
-	private function getCost(float $sum): float {
+	private function getCost(float $sum): ?float {
 		$free = (float)$this->config->get('shipping_cdek_free_total');
 
 		if ($free > 0 && $this->cart->getSubTotal() >= $free) {
@@ -330,11 +335,20 @@ class Cdek extends \Opencart\System\Engine\Model {
 
 		$currency = (string)$this->config->get('config_currency');
 
-		if ($currency != 'RUB' && $this->currency->has('RUB')) {
+		if ($currency !== 'RUB') {
+			// OpenCart convert() silently substitutes 1 for an unknown currency.
+			foreach (['RUB', $currency] as $code) {
+				$rate = $this->currency->getValue($code);
+
+				if (!is_finite($rate) || $rate <= 0) {
+					return null;
+				}
+			}
+
 			$sum = $this->currency->convert($sum, 'RUB', $currency);
 		}
 
-		return max(0.0, (float)$sum);
+		return is_finite($sum) && $sum > 0 ? $sum : null;
 	}
 
 	/**

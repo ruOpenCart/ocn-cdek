@@ -144,12 +144,17 @@ class Cdek {
 		];
 
 		// Different contracts may have different rates for the same shipment.
-		$key = 'ocn_cdek.tariffs.' . md5($this->url . $this->account . ':' . json_encode($request));
+		// Older cache entries may have lost the original value through a cast to float.
+		$key = 'ocn_cdek.tariffs.v2.' . md5($this->url . $this->account . ':' . json_encode($request));
 
 		$cached = $this->cache->get($key);
 
 		if (isset($cached['data']) && is_array($cached['data'])) {
-			return $cached['data'];
+			$tariffs = $this->normalizeTariffs($cached['data']);
+
+			if (count($tariffs) === count($cached['data'])) {
+				return $tariffs;
+			}
 		}
 
 		$answer = $this->request('POST', 'calculator/tarifflist', $request);
@@ -158,21 +163,37 @@ class Cdek {
 			return null;
 		}
 
-		$tariffs = [];
+		$rows = $answer['tariff_codes'] ?? null;
+		$tariffs = is_array($rows) ? $this->normalizeTariffs($rows) : [];
 
-		foreach ((array)($answer['tariff_codes'] ?? []) as $tariff) {
-			if (isset($tariff['tariff_code'], $tariff['delivery_sum'])) {
-				$tariffs[(int)$tariff['tariff_code']] = [
-					'tariff_code'   => (int)$tariff['tariff_code'],
-					'delivery_sum'  => (float)$tariff['delivery_sum'],
-					'period_min'    => (int)($tariff['period_min'] ?? 0),
-					'period_max'    => (int)($tariff['period_max'] ?? 0),
-					'delivery_mode' => (int)($tariff['delivery_mode'] ?? 0)
-				];
-			}
+		// A partial response can still offer valid rates. Retry the missing ones next time.
+		if (is_array($rows) && count($tariffs) === count($rows)) {
+			$this->cache->set($key, ['data' => $tariffs], 1800);
 		}
 
-		$this->cache->set($key, ['data' => $tariffs], 1800);
+		return $tariffs;
+	}
+
+	private function normalizeTariffs(array $rows): array {
+		$tariffs = [];
+
+		foreach ($rows as $tariff) {
+			$code = $tariff['tariff_code'] ?? null;
+			$sum = $tariff['delivery_sum'] ?? null;
+
+			if ((!is_int($code) && !is_string($code)) || !filter_var($code, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+				|| !is_numeric($sum) || !is_finite((float)$sum) || (float)$sum <= 0) {
+				continue;
+			}
+
+			$tariffs[(int)$code] = [
+				'tariff_code'   => (int)$code,
+				'delivery_sum'  => (float)$sum,
+				'period_min'    => (int)($tariff['period_min'] ?? 0),
+				'period_max'    => (int)($tariff['period_max'] ?? 0),
+				'delivery_mode' => (int)($tariff['delivery_mode'] ?? 0)
+			];
+		}
 
 		return $tariffs;
 	}
