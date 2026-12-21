@@ -2,7 +2,8 @@
   "name": "OCN: Доставка СДЭК",
   "description": "Доставка СДЭК для OpenCart 4: расчёт по API СДЭК до двери, до пункта выдачи и до постамата, выбор пункта списком и на Яндекс Картах при оформлении заказа, наценка и бесплатная доставка от суммы.",
   "code": "ocn_cdek",
-  "version": "1.0.0",
+  "version": "1.0.1-beta.1",
+  "ocn_schema": {"format": 1, "from": ["1.0.0"], "tables": []},
   "compatibility": {
     "opencart_min": "4.1.0.4",
     "opencart_tested": [
