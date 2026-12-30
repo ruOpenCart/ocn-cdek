@@ -76,6 +76,10 @@ if (!is_dir($distDir) && !mkdir($distDir, 0777, true) && !is_dir($distDir)) {
 	exit(1);
 }
 
+if (is_file($zipPath . '.sha256') && !unlink($zipPath . '.sha256')) {
+	throw new RuntimeException('Не удалось удалить устаревшую контрольную сумму.');
+}
+
 if (is_file($zipPath)) {
 	unlink($zipPath);
 }
@@ -108,6 +112,13 @@ foreach (array_merge($requiredFiles, ['system/library/kit/kit.json'], $kitFiles)
 	}
 }
 
+$sha256 = hash_file('sha256', $zipPath);
+$checksum = $sha256 . '  ' . basename($zipPath) . "\n";
+if ($sha256 === false || file_put_contents($zipPath . '.sha256', $checksum, LOCK_EX) !== strlen($checksum)) {
+	throw new RuntimeException('Не удалось записать контрольную сумму архива.');
+}
+
+fwrite(STDOUT, 'SHA-256: ' . $sha256 . PHP_EOL);
 fwrite(STDOUT, 'Версия: ' . $install['version'] . PHP_EOL);
 fwrite(STDOUT, 'OpenCart: от ' . $compatibility['opencart_min'] . ', проверено: ' . (implode(', ', $compatibility['opencart_tested']) ?: 'нет') . '; PHP: от ' . $compatibility['php_min'] . PHP_EOL);
 fwrite(STDOUT, 'Файлов пакета: ' . $copied . PHP_EOL);
