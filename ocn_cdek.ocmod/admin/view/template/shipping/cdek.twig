@@ -26,6 +26,7 @@
             <li class="nav-item"><a href="#tab-parcel" data-bs-toggle="tab" class="nav-link">{{ tab_parcel }}</a></li>
             <li class="nav-item"><a href="#tab-history" data-bs-toggle="tab" class="nav-link">{{ tab_settings_history }}</a></li>
             <li class="nav-item"><a href="#tab-backups" data-bs-toggle="tab" class="nav-link">{{ tab_settings_backups }}</a></li>
+            {% if shipment_url %}<li class="nav-item"><a href="#tab-shipment" data-bs-toggle="tab" class="nav-link">{{ tab_shipment }}</a></li>{% endif %}
             <li class="nav-item"><a href="#tab-version" data-bs-toggle="tab" class="nav-link">{{ tab_version }}</a></li>
           </ul>
           <div class="tab-content">
@@ -202,9 +203,23 @@
               <p class="form-text">{{ text_history_keys }}</p>
               <section data-settings-backups hidden></section>
             </div>
+            {% if shipment_url %}
+            <div id="tab-shipment" class="tab-pane" data-url="{{ shipment_url }}" data-error="{{ error_shipment_api|escape('html_attr') }}">
+              <p class="alert alert-warning">{{ help_shipment }}</p>
+              <div class="input-group mb-3">
+                <input type="number" min="1" step="1" form="ocn-cdek-actions" class="form-control" name="order_id" aria-label="{{ entry_shipment_order }}" placeholder="{{ entry_shipment_order }}"/>
+                <button type="button" class="btn btn-primary" data-action="read">{{ button_shipment_read }}</button>
+              </div>
+              <div id="ocn-cdek-result" aria-live="polite"></div>
+            </div>
+            {% endif %}
             <div id="tab-version" class="tab-pane">{{ version_panel }}</div>
           </div>
         </form>
+        {% if shipment_url %}
+        <form id="ocn-cdek-actions" onsubmit="return false"></form>
+        <script src="../extension/ocn_cdek/admin/view/javascript/shipment.js" defer></script>
+        {% endif %}
       </div>
     </div>
   </div>

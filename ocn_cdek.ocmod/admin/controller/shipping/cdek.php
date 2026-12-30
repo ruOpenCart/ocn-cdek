@@ -30,6 +30,8 @@ class Cdek extends \Opencart\System\Engine\Controller {
 		if ($this->user->hasPermission('modify', self::ROUTE)) {
 			$this->load->model('extension/ocn_cdek/kit/setup');
 			$this->model_extension_ocn_cdek_kit_setup->ensure();
+			$this->load->model('extension/ocn_cdek/shipping/shipment');
+			$this->model_extension_ocn_cdek_shipping_shipment->install();
 			$this->load->model('setting/event');
 			foreach ($this->getPackageConfig()['ocn_cdek_events'] as $event) {
 				if (!$this->model_setting_event->getEventByCode($event['code'])) {
@@ -61,6 +63,7 @@ class Cdek extends \Opencart\System\Engine\Controller {
 
 		$data['save'] = $this->url->link('extension/ocn_cdek/shipping/cdek.save', $token);
 		$data['back'] = $this->url->link('marketplace/extension', $token . '&type=shipping');
+		$data['shipment_url'] = $this->canShip() ? $this->url->link(self::ROUTE . '.shipment', $token) : '';
 		$data['cities'] = $this->url->link('extension/ocn_cdek/shipping/cdek.cities', $token);
 
 		$config = $this->getPackageConfig();
@@ -249,6 +252,8 @@ class Cdek extends \Opencart\System\Engine\Controller {
 
 		$this->load->model('extension/ocn_cdek/kit/setup');
 		$this->model_extension_ocn_cdek_kit_setup->install();
+		$this->load->model('extension/ocn_cdek/shipping/shipment');
+		$this->model_extension_ocn_cdek_shipping_shipment->install();
 		$this->load->model('setting/setting');
 
 		$this->model_setting_setting->editSetting('shipping_cdek', $config['ocn_cdek_settings']);
@@ -308,6 +313,50 @@ class Cdek extends \Opencart\System\Engine\Controller {
 				$this->model_setting_setting->editSetting(self::HISTORY_SOURCE['group'], $keys + $data, $id);
 			}
 		]);
+	}
+
+	public function shipment(): void {
+		$this->load->language(self::ROUTE);
+		$this->response->addHeader('Cache-Control: no-store');
+		$post = $this->request->post;
+		$action = $post['action'] ?? '';
+		$id = filter_var($post['order_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 2147483647]]);
+		$data = [];
+		try {
+			if (($this->request->server['REQUEST_METHOD'] ?? '') !== 'POST' || !$id
+				|| empty($this->session->data['user_token']) || ($this->request->get['user_token'] ?? '') !== $this->session->data['user_token']
+				|| !$this->canShip() || !in_array($action, ['read', 'create', 'cancel', 'refresh', 'invoice'], true)
+				|| !is_string($post['origin'] ?? '') || !is_string($post['amount'] ?? '')) {
+				throw new \DomainException('permission');
+			}
+			if (in_array($action, ['create', 'cancel'], true) && ($post['confirmed'] ?? '') !== '1') {
+				throw new \DomainException('confirm');
+			}
+			$this->load->model('extension/ocn_cdek/shipping/shipment');
+			$data = $this->model_extension_ocn_cdek_shipping_shipment->run($id, $action, $post);
+			if (isset($data['pdf'])) {
+				$this->response->addHeader('Content-Type: application/pdf');
+				$this->response->addHeader('Content-Disposition: attachment; filename="cdek-' . $id . '.pdf"');
+				$this->response->setOutput($data['pdf']);
+				return;
+			}
+			$data['stage'] = $this->language->get('shipment_' . ($data['state']['stage'] ?? 'new'));
+		} catch (\DomainException $e) {
+			$data['error'] = $this->language->get('error_shipment_' . $e->getMessage());
+		} catch (\Throwable $e) {
+			$data['error'] = $this->language->get('error_shipment_api');
+		}
+		$this->response->addHeader('Content-Type: text/html; charset=utf-8');
+		$this->response->setOutput($this->load->view('extension/ocn_cdek/shipping/shipment', $data));
+	}
+
+	private function canShip(): bool {
+		foreach ([self::ROUTE, 'sale/order'] as $route) {
+			if (!$this->user->hasPermission('access', $route) || !$this->user->hasPermission('modify', $route)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public function release(): void {

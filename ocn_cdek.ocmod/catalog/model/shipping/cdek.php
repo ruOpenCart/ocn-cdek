@@ -14,16 +14,14 @@ class Cdek extends \Opencart\System\Engine\Model {
 	 */
 	public const POINT_TYPES = ['pvz' => 'PVZ', 'postamat' => 'POSTAMAT'];
 
-	/**
-	 * Quotes for an address.
-	 *
-	 * @param array<string, mixed> $address
-	 *
-	 * @return array<string, mixed>
-	 */
+	private array $items = [];
 	private bool $fresh = false;
 	private bool $failed = false;
 
+	/**
+	 * @param array<string, mixed> $address
+	 * @return array<string, mixed>
+	 */
 	public function getQuote(array $address, bool $fresh = false): array {
 		$this->fresh = $fresh;
 		$this->failed = false;
@@ -69,7 +67,6 @@ class Cdek extends \Opencart\System\Engine\Model {
 		$package = $this->getPackage();
 
 		foreach ($quotes as $kind => $quote) {
-
 			$quote_data[$kind] = [
 				'code'         => 'cdek.' . $kind,
 				'name'         => $quote['title'],
@@ -79,7 +76,9 @@ class Cdek extends \Opencart\System\Engine\Model {
 					'from_code' => (int)$this->config->get('shipping_cdek_from_code'),
 					'city_code' => $quote['city_code'],
 					'tariff_code' => $quote['tariff_code'],
-					'package' => $package
+					'package' => $package,
+					'items' => $this->items,
+					'account' => hash('sha256', (string)$this->config->get('shipping_cdek_account'))
 				],
 				'cost'         => $quote['cost'],
 				'tax_class_id' => $tax_class_id,
@@ -292,6 +291,7 @@ class Cdek extends \Opencart\System\Engine\Model {
 		$kilogram = $gram ? 0 : $this->getClassId('weight_class', ['kg', 'кг']);
 		$centimetre = $this->getClassId('length_class', ['cm', 'см']);
 
+		$this->items = [];
 		$weight = 0.0;
 		$length = 0.0;
 		$width = 0.0;
@@ -313,7 +313,14 @@ class Cdek extends \Opencart\System\Engine\Model {
 				}
 			}
 
-			$weight += $grams > 0 ? $grams : (float)$this->config->get('shipping_cdek_weight') * (int)$product['quantity'];
+			$quantity = max(1, (int)$product['quantity']);
+			$grams = $grams > 0 ? $grams : (float)$this->config->get('shipping_cdek_weight') * $quantity;
+			$weight += $grams;
+			$this->items[] = [
+				'id' => (int)$product['product_id'],
+				'quantity' => $quantity,
+				'weight' => max(1, (int)round($grams / $quantity))
+			];
 
 			$sides = [(float)($product['length'] ?? 0), (float)($product['width'] ?? 0), (float)($product['height'] ?? 0)];
 

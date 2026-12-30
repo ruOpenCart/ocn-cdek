@@ -50,13 +50,13 @@ class Cdek extends \Opencart\System\Engine\Controller {
 
 		$json = [];
 
-		$kind = (string)($this->request->get['kind'] ?? '');
+		$kind = $this->request->get['kind'] ?? '';
 
 		$this->load->model('extension/ocn_cdek/shipping/cdek');
 
 		$model = $this->model_extension_ocn_cdek_shipping_cdek;
 
-		if (!$this->config->get('shipping_cdek_status') || !in_array($kind, ['pvz', 'postamat']) || !isset($this->session->data['shipping_address'])) {
+		if (!$this->config->get('shipping_cdek_status') || !in_array($kind, ['pvz', 'postamat'], true) || !isset($this->session->data['shipping_address'])) {
 			$json['error'] = $this->language->get('error_points');
 		} else {
 			$methods = $model->getQuote($this->session->data['shipping_address']);
@@ -115,7 +115,11 @@ class Cdek extends \Opencart\System\Engine\Controller {
 	 */
 	public function save(string &$route, array &$args): void {
 		$code = $this->request->post['shipping_method'] ?? '';
-		if (!is_string($code) || !str_starts_with($code, 'cdek.')) {
+		if (!is_string($code)) {
+			unset($this->request->post['shipping_method']);
+			return;
+		}
+		if (!str_starts_with($code, 'cdek.')) {
 			return;
 		}
 		$kind = substr($code, 5);

@@ -1,0 +1,32 @@
+{% if error %}
+  <p class="alert alert-danger" role="alert">{{ error|escape }}</p>
+{% else %}
+  <h4>#{{ order_id }} · {{ test ? shipment_test : shipment_live }} · {{ stage|escape }}</h4>
+  <p>{{ text_shipment_tariff }} {{ tariff|escape }} · {{ total|escape }} {{ currency|escape }} · {{ cod ? shipment_cod : shipment_paid }}</p>
+  {% if point %}<p>{{ point.code|escape }} · {{ point.address|escape }}</p>{% endif %}
+  {% if state %}
+    <p>{{ text_shipment_number }} <code>{{ state.number|escape }}</code> · {{ text_shipment_track }} <strong>{{ state.tracking|default('—')|escape }}</strong></p>
+    <button type="button" class="btn btn-light" data-action="refresh">{{ button_shipment_refresh }}</button>
+    {% if state.stage in ['created','active'] %}
+      <button type="button" class="btn btn-primary" data-action="invoice">{{ state.invoice ? button_shipment_download : button_shipment_invoice }}</button>
+    {% endif %}
+    <ul class="mt-3">{% for row in state.history %}<li>{{ row.date|escape }} · {{ row.code|escape }}</li>{% endfor %}</ul>
+  {% else %}
+    <label class="form-label">{{ warehouse ? entry_shipment_warehouse : entry_shipment_address }}
+      <input type="text" class="form-control" form="ocn-cdek-actions" name="origin" maxlength="240"/>
+    </label>
+    {% if cod %}
+      <label class="form-label">{{ entry_shipment_amount }}
+        <input type="text" inputmode="decimal" class="form-control" form="ocn-cdek-actions" name="amount"/>
+      </label>
+    {% endif %}
+  {% endif %}
+  {% if not state or state.stage == 'created' %}
+    <label class="d-block my-3"><input form="ocn-cdek-actions" name="confirmed" value="1" type="checkbox"/> {{ state ? confirm_shipment_cancel : confirm_shipment_create }}</label>
+    {% if state %}
+      <button type="button" class="btn btn-danger" data-action="cancel">{{ button_shipment_cancel }}</button>
+    {% else %}
+      <button type="button" class="btn btn-primary" data-action="create">{{ button_shipment_create }}</button>
+    {% endif %}
+  {% endif %}
+{% endif %}

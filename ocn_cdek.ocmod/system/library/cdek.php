@@ -303,7 +303,7 @@ class Cdek {
 			}
 			if (($point['status'] ?? 'ACTIVE') !== 'ACTIVE' || ($point['type'] ?? $type) !== $type
 				|| empty($point['location']['address']) || (int)($point['location']['city_code'] ?? $city_code) !== $city_code
-				|| !($point['is_handout'] ?? true)) {
+				|| ($point['is_handout'] ?? true) !== true) {
 				continue;
 			}
 
@@ -316,7 +316,7 @@ class Cdek {
 				'note'      => (string)($point['address_comment'] ?? ''),
 				'minimum'   => (float)($point['weight_min'] ?? 0),
 				'weight'    => (float)($point['weight_max'] ?? 0),
-				'cod'       => !empty($point['allowed_cod']),
+				'cod'       => ($point['allowed_cod'] ?? false) === true,
 				'latitude'  => (float)($point['location']['latitude'] ?? 0),
 				'longitude' => (float)($point['location']['longitude'] ?? 0)
 			];
@@ -327,6 +327,40 @@ class Cdek {
 		$this->cache->set($key, ['data' => $points], 3600);
 
 		return $points;
+	}
+
+	public function createShipment(array $payload): ?array {
+		return $this->request('POST', 'orders', $payload);
+	}
+
+	public function shipment(string $uuid, string $number): ?array {
+		return $uuid === '' ? $this->request('GET', 'orders', ['im_number' => $number])
+			: $this->request('GET', 'orders/' . rawurlencode($uuid), []);
+	}
+
+	public function cancelShipment(string $uuid): ?array {
+		return $this->request('DELETE', 'orders/' . rawurlencode($uuid), []);
+	}
+
+	public function invoice(string $uuid): ?array {
+		return $this->request('POST', 'print/orders', ['orders' => [['order_uuid' => $uuid]], 'copy_count' => 1]);
+	}
+
+	public function downloadInvoice(string $id, string $order): ?string {
+		$path = 'print/orders/' . rawurlencode($id);
+		$document = $this->request('GET', $path, [])['entity'] ?? [];
+		// Do not send a bearer token to a URL supplied in the response.
+		if (($document['uuid'] ?? '') !== $id || ($document['orders'][0]['order_uuid'] ?? '') !== $order
+			|| count($document['orders']) !== 1 || empty($document['url'])) {
+			return null;
+		}
+		$token = $this->getToken();
+		if ($token === '') {
+			return null;
+		}
+		$result = $this->send('GET', $path . '.pdf', '', '', $token);
+		return ($result['status'] ?? 0) === 200 && is_string($result['body']) && str_starts_with($result['body'], '%PDF-')
+			? $result['body'] : null;
 	}
 
 	/**
@@ -346,8 +380,8 @@ class Cdek {
 				return null;
 			}
 
-			if ($method == 'GET') {
-				$answer = $this->send('GET', $path . '?' . http_build_query($data), '', '', $token);
+			if ($method !== 'POST') {
+				$answer = $this->send($method, $path . ($data ? '?' . http_build_query($data) : ''), '', '', $token);
 			} else {
 				$answer = $this->send('POST', $path, (string)json_encode($data, JSON_UNESCAPED_UNICODE), 'application/json', $token);
 			}
@@ -361,7 +395,7 @@ class Cdek {
 			}
 		}
 
-		if ($answer['status'] >= 400 || !is_array($answer['body'])) {
+		if ($answer['status'] < 200 || $answer['status'] >= 300 || !is_array($answer['body'])) {
 			$messages = [];
 
 			foreach ((array)($answer['body']['errors'] ?? $answer['body']['requests'][0]['errors'] ?? []) as $error) {
@@ -398,7 +432,8 @@ class Cdek {
 	 * @return ?array{status: int, body: mixed} null if there is no answer
 	 */
 	private function send(string $method, string $path, string $body, string $type, string $token): ?array {
-		$headers = ['Accept: application/json'];
+		$pdf = str_ends_with($path, '.pdf');
+		$headers = [$pdf ? 'Accept: application/pdf' : 'Accept: application/json'];
 
 		if ($type !== '') {
 			$headers[] = 'Content-Type: ' . $type;
@@ -420,7 +455,9 @@ class Cdek {
 			CURLOPT_USERAGENT      => 'OpenCart/' . (defined('VERSION') ? VERSION : '4') . ' ocn_cdek'
 		]);
 
-		if ($method == 'POST') {
+		if ($method === 'DELETE') {
+			curl_setopt($curl, CURLOPT_CUSTOMREQUEST, 'DELETE');
+		} elseif ($method == 'POST') {
 			curl_setopt($curl, CURLOPT_POST, true);
 			curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
 		}
@@ -435,6 +472,10 @@ class Cdek {
 			$this->setError('connection', $error !== '' ? $error : 'No answer');
 
 			return null;
+		}
+
+		if ($pdf) {
+			return ['status' => $status, 'body' => $response];
 		}
 
 		$decoded = json_decode((string)$response, true);

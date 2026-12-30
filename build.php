@@ -86,6 +86,9 @@ $entries = writeZip($stagingDir, $zipPath);
 $requiredFiles = [
 	'install.json',
 	'admin/controller/shipping/cdek.php',
+	'admin/model/shipping/shipment.php',
+	'admin/view/template/shipping/shipment.twig',
+	'admin/view/javascript/shipment.js',
 	'admin/language/en-gb/shipping/cdek.php',
 	'admin/language/ru-ru/shipping/cdek.php',
 	'admin/view/template/shipping/cdek.twig',
