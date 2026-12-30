@@ -15,7 +15,11 @@ namespace Opencart\System\Library {
 }
 
 namespace Opencart\System\Engine {
+	class Controller {
+		public object $load, $session, $language, $request, $model_extension_ocn_cdek_shipping_cdek;
+	}
 	class Model {
+		public object $session, $tax, $log;
 		public object $load;
 		public object $config;
 		public object $language;
@@ -96,7 +100,14 @@ namespace Opencart\System\Library\Extension\OcnCdek {
 		}
 		public function getClient(): Cdek { return $this->client; }
 		public function getCityCode(array $address): int { return 3; }
-		public function getPackage(): array { return ['weight' => 1000]; }
+		public int $weight = 1000;
+		public int $product = 1;
+		public function getPackage(): array { return ['weight' => $this->weight]; }
+		public function getProducts(): array { return [['product_id' => $this->product]]; }
+		public function model(string $path): void {}
+		public function write(string $message): void {}
+		public function calculate(float $v): float { return $v; }
+		public function format(float $v): string { return (string)$v; }
 		public function language(string $path): void {}
 		public function get(string $key): mixed { return $this->settings[$key] ?? null; }
 		public function getSubTotal(): float { return 500; }

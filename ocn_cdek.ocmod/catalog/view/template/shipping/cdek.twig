@@ -10,6 +10,8 @@
         mapUrl: 'https://api-maps.yandex.ru/2.1/?lang={{ map_language|escape('js') }}&apikey=',
         mapLoad: null,
         text: {
+            mapError: '{{ error_map|escape('js') }}',
+            connection: '{{ error_connection|escape('js') }}',
             loading: '{{ text_loading|escape('js') }}',
             search: '{{ text_search|escape('js') }}',
             map: '{{ button_map|escape('js') }}',
@@ -75,6 +77,7 @@
         item.selected = points[code] ? code : '';
 
         select.classList.remove('is-invalid');
+        select.removeAttribute('aria-invalid');
 
         if (points[code] && !Array.prototype.some.call(select.options, function(option) { return option.value === code; })) {
             box.querySelector('input[type="search"]').value = '';
@@ -127,16 +130,18 @@
             var point = item.points[code];
             var text = point.address + (point.metro ? ' · ' + point.metro : '') + ' (' + point.code + ')';
 
-            if (!filter || text.toLowerCase().indexOf(filter) != -1 || code == item.selected) {
+            if (!filter || text.toLowerCase().indexOf(filter) != -1) {
                 html += '<option value="' + escape(code) + '">' + escape(text) + '</option>';
             }
         }
 
         select.innerHTML = html || '<option value="" disabled>' + escape(ocnCdek.text.nothing) + '</option>';
 
-        if (item.selected) {
-            select.value = item.selected;
+        select.value = item.selected;
+        if (item.selected && !select.value) {
+            choose(box, '');
         }
+        box.querySelector('.ocn-cdek-status').textContent = html ? '' : ocnCdek.text.nothing;
     }
 
     function loadMap() {
@@ -146,9 +151,14 @@
 
                 script.src = ocnCdek.mapUrl + encodeURIComponent(ocnCdek.mapKey);
                 script.onload = function() {
-                    window.ymaps.ready(resolve);
+                    if (!window.ymaps || !window.ymaps.ready) {
+                        reject();
+                        return;
+                    }
+                    window.ymaps.ready(resolve, reject);
                 };
                 script.onerror = reject;
+                window.setTimeout(reject, 8000);
 
                 document.head.appendChild(script);
             });
@@ -162,12 +172,16 @@
         var element = box.querySelector('.ocn-cdek-map');
 
         element.hidden = !element.hidden;
+        box.querySelector('.ocn-cdek-map-button').setAttribute('aria-expanded', String(!element.hidden));
 
-        if (element.hidden || item.map) {
+        if (element.hidden || item.map || item.pending) {
             return;
         }
 
+        item.pending = true;
         loadMap().then(function() {
+            item.pending = false;
+            if (element.hidden || !box.isConnected) return;
             var points = item.points;
             var features = [];
 
@@ -206,8 +220,10 @@
             if (item.selected) {
                 choose(box, item.selected);
             }
-        }, function() {
+        }).catch(function() {
+            item.map = null;
             element.hidden = true;
+            box.querySelector('.ocn-cdek-map-message').textContent = ocnCdek.text.mapError;
 
             var button = box.querySelector('.ocn-cdek-map-button');
 
@@ -240,7 +256,7 @@
             }
 
             var item = data(box);
-            var points = {};
+            var points = Object.create(null);
 
             for (var i in json['points']) {
                 points[json['points'][i]['code']] = json['points'][i];
@@ -250,32 +266,32 @@
             item.title = json['title'];
             item.selected = points[json['selected']] ? json['selected'] : '';
 
-            box.querySelector('.ocn-cdek-status').remove();
+            box.querySelector('.ocn-cdek-status').textContent = '';
             box.querySelector('.ocn-cdek-body').hidden = false;
 
             fill(box);
             choose(box, item.selected);
         }).catch(function(error) {
-            failed(box, error.message);
+            failed(box, ocnCdek.text.connection);
         });
     }
 
     function create(kind) {
         var html = '<div class="ocn-cdek-point ms-4 mb-3" data-kind="' + kind + '">';
-        html += '  <div class="ocn-cdek-status form-text text-muted">' + escape(ocnCdek.text.loading) + '</div>';
+        html += '  <div role="status" class="ocn-cdek-status form-text text-muted">' + escape(ocnCdek.text.loading) + '</div>';
         html += '  <div class="ocn-cdek-body" hidden>';
         html += '    <div class="ocn-cdek-search input-group input-group-sm mb-1">';
-        html += '      <input type="search" placeholder="' + escape(ocnCdek.text.search) + '" aria-label="' + escape(ocnCdek.text.search) + '" class="form-control" autocomplete="off"/>';
+        html += '      <input type="search" enterkeyhint="search" style="min-width: 9rem; font-size: 16px;" placeholder="' + escape(ocnCdek.text.search) + '" aria-label="' + escape(ocnCdek.text.search) + '" class="form-control" autocomplete="off"/>';
 
         if (ocnCdek.mapKey) {
-            html += '      <button type="button" class="ocn-cdek-map-button btn btn-outline-secondary btn-outline theme-secondary"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i> ' + escape(ocnCdek.text.map) + '</button>';
+            html += '      <button type="button" aria-expanded="false" class="ocn-cdek-map-button btn btn-outline-secondary btn-outline theme-secondary"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i> ' + escape(ocnCdek.text.map) + '</button>';
         }
 
         html += '    </div>';
-        html += '    <div class="ocn-cdek-map mb-1" style="height: 300px;" hidden></div>';
-        html += '    <select name="ocn_cdek_point" size="6" class="ocn-cdek-select form-control form-control-sm" aria-label="' + escape(ocnCdek.text.choose) + '"></select>';
+        html += '    <div role="status" class="ocn-cdek-map-message"></div><div class="ocn-cdek-map mb-1" style="height: 300px;" hidden></div>';
+        html += '    <select name="ocn_cdek_point" size="6" style="width:100%; max-width:100%; font-size:16px;" class="ocn-cdek-select form-control form-control-sm" aria-label="' + escape(ocnCdek.text.choose) + '"></select>';
         html += '    <div class="invalid-feedback">' + escape(ocnCdek.text.error) + '</div>';
-        html += '    <div class="ocn-cdek-info form-text"></div>';
+        html += '    <div aria-live="polite" class="ocn-cdek-info form-text"></div>';
         html += '  </div>';
         html += '</div>';
 
@@ -354,6 +370,13 @@
         }
     });
 
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' && e.target instanceof Element && e.target.matches('.ocn-cdek-point input[type="search"]')) {
+            e.preventDefault();
+            e.target.closest('.ocn-cdek-point').querySelector('select').focus();
+        }
+    });
+
     document.addEventListener('input', function(e) {
         if (e.target instanceof Element && e.target.matches('.ocn-cdek-point input[type="search"]')) {
             fill(e.target.closest('.ocn-cdek-point'));
@@ -380,7 +403,12 @@
         });
 
         if (box && !data(box).selected) {
-            box.querySelector('select').classList.add('is-invalid');
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            var select = box.querySelector('select');
+            select.classList.add('is-invalid');
+            select.setAttribute('aria-invalid', 'true');
+            select.focus();
         }
     }, true);
 })();

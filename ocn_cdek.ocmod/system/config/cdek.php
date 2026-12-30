@@ -22,6 +22,21 @@ $_['ocn_cdek_events'] = [
 	]
 ];
 
+foreach ([
+	'confirm' => ['controller/checkout/confirm/before', 'confirm'],
+	'ajax' => ['controller/checkout/confirm.confirm/before', 'confirm'],
+	'warning' => ['view/checkout/confirm/after', 'warning']
+] as $key => [$trigger, $method]) {
+	$_['ocn_cdek_events'][] = [
+		'code' => 'ocn_cdek_' . $key,
+		'description' => 'Check current CDEK availability and price before order confirmation.',
+		'trigger' => 'catalog/' . $trigger,
+		'action' => 'extension/ocn_cdek/shipping/cdek.' . $method,
+		'status' => 1,
+		'sort_order' => 0
+	];
+}
+
 // Tariffs of CDEK by the kind of delivery to the buyer: door (courier), pvz (pickup point),
 // postamat (parcel locker). From the warehouse: the shop brings parcels to CDEK; from the door:
 // a CDEK courier takes them at the shop. Codes and modes as calculator/tarifflist returns them.

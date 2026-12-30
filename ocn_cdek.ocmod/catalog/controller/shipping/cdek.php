@@ -59,23 +59,29 @@ class Cdek extends \Opencart\System\Engine\Controller {
 		if (!$this->config->get('shipping_cdek_status') || !in_array($kind, ['pvz', 'postamat']) || !isset($this->session->data['shipping_address'])) {
 			$json['error'] = $this->language->get('error_points');
 		} else {
-			$quotes = $model->getQuotes($this->session->data['shipping_address']);
+			$methods = $model->getQuote($this->session->data['shipping_address']);
+			$quotes = $methods['quote'] ?? [];
 
-			if (!isset($quotes[$kind])) {
+			if (!empty($methods['error'])) {
+				$json['error'] = $methods['error'];
+			} elseif (!isset($quotes[$kind])) {
 				$json['error'] = $this->language->get('error_points');
 			} else {
-				$points = $model->getPoints($kind, $quotes[$kind]['city_code']);
+				$points = $model->getPoints($kind, $quotes[$kind]['cdek']['city_code']);
 
 				if ($points === null) {
 					$json['error'] = $this->language->get('error_connection');
 				} elseif (!$points) {
 					$json['error'] = $this->language->get('error_no_points');
 				} else {
-					$json['title'] = $quotes[$kind]['title'];
-					$json['selected'] = $model->getPoint($kind, $quotes[$kind]['city_code'])['code'] ?? '';
+					$json['title'] = $quotes[$kind]['name'];
+					$selected = $model->getPoint($kind, $quotes[$kind]['cdek']['city_code']);
+					$json['selected'] = ($selected['context'] ?? '') === $quotes[$kind]['cdek']['context'] ? $selected['code'] : '';
+					$this->session->data['ocn_cdek_list'][$kind] = [];
 					$json['points'] = [];
 
 					foreach ($points as $point) {
+						$this->session->data['ocn_cdek_list'][$kind][$point['code']] = hash('sha256', $point['address']);
 						$json['points'][] = [
 							'code'      => $point['code'],
 							'address'   => $point['address'],
@@ -108,51 +114,105 @@ class Cdek extends \Opencart\System\Engine\Controller {
 	 * @return void
 	 */
 	public function save(string &$route, array &$args): void {
-		$code = (string)($this->request->post['shipping_method'] ?? '');
-
-		if (!preg_match('/^cdek\.(pvz|postamat)$/', $code, $match) || !isset($this->session->data['shipping_methods']['cdek']['quote'][$match[1]]) || !isset($this->session->data['shipping_address'])) {
+		$code = $this->request->post['shipping_method'] ?? '';
+		if (!is_string($code) || !str_starts_with($code, 'cdek.')) {
 			return;
 		}
+		$kind = substr($code, 5);
+		$previous = $this->session->data['shipping_methods']['cdek']['quote'][$kind] ?? [];
+		$value = $this->request->post['ocn_cdek_point'] ?? '';
+		$error = $this->validateSelection($kind, $previous, is_string($value) ? $value : '', false);
+		if ($error !== '') {
+			$this->invalidate($error);
+			$route = 'extension/ocn_cdek/shipping/cdek.error';
+		}
+	}
 
-		$kind = $match[1];
+	// Before core totals, both for initial rendering and the AJAX confirmation.
+	public function confirm(string &$route, array &$args): void {
+		$previous = $this->session->data['shipping_method'] ?? [];
+		if (!str_starts_with($previous['code'] ?? '', 'cdek.')) {
+			return;
+		}
+		$kind = substr($previous['code'], 5);
+		$error = $this->validateSelection($kind, $previous, $previous['cdek']['point']['code'] ?? '', true);
+		if ($error !== '') {
+			$this->invalidate($error);
+		}
+	}
 
+	public function warning(string &$route, array &$data, string &$output): void {
+		if (self::$error !== '') {
+			$output = '<div class="alert alert-warning" role="alert">' . htmlspecialchars(self::$error, ENT_QUOTES, 'UTF-8') . '</div>' . $output;
+		}
+	}
+
+	private function invalidate(string $key): void {
+		self::$error = $this->language->get($key);
+		$session = &$this->session->data;
+		unset($session['ocn_cdek_point']);
+		if (!str_starts_with($key, 'error_point_')) {
+			unset($session['shipping_methods']['cdek']);
+		}
+		if (str_starts_with($session['shipping_method']['code'] ?? '', 'cdek.')) {
+			unset($session['shipping_method'], $session['payment_method'], $session['payment_methods']);
+		}
+	}
+
+	private function validateSelection(string $kind, array $previous, string $value, bool $confirm): string {
 		$this->load->language('extension/ocn_cdek/shipping/cdek');
-
+		$address = $this->session->data['shipping_address'] ?? [];
+		if (!$address || !$previous || !in_array($kind, ['door', 'pvz', 'postamat'], true)) {
+			return 'error_changed';
+		}
 		$this->load->model('extension/ocn_cdek/shipping/cdek');
-
 		$model = $this->model_extension_ocn_cdek_shipping_cdek;
+		$result = $model->getQuote($address, true);
+		if (!empty($result['error'])) {
+			return 'error_connection';
+		}
 
-		$quotes = $model->getQuotes($this->session->data['shipping_address']);
+		$quote = $result['quote'][$kind] ?? [];
+		$old = $previous['cdek'] ?? [];
+		$oldPoint = $old['point'] ?? [];
+		unset($old['point']);
+		if (!$quote || $old !== $quote['cdek'] || $previous['cost'] != $quote['cost']
+			|| $previous['tax_class_id'] != $quote['tax_class_id'] || $previous['text'] !== $quote['text']) {
+			return 'error_changed';
+		}
 
-		$found = [];
-
-		if (isset($quotes[$kind])) {
-			$value = (string)($this->request->post['ocn_cdek_point'] ?? '');
-
-			foreach ((array)$model->getPoints($kind, $quotes[$kind]['city_code']) as $point) {
+		if ($kind !== 'door') {
+			$city = $quote['cdek']['city_code'];
+			$points = $model->getPoints($kind, $city, true);
+			if ($points === null) {
+				return 'error_connection';
+			}
+			if (!$points) {
+				return 'error_no_points';
+			}
+			foreach ($points as $point) {
 				if ($point['code'] === $value) {
-					$found = $point;
-
+					$chosen = ['code' => $value, 'address' => $point['address'], 'city_code' => $city, 'cod' => $point['cod']];
+					$shown = $this->session->data['ocn_cdek_list'][$kind] ?? null;
+					if ((!$confirm && $shown !== null && ($shown[$value] ?? '') !== hash('sha256', $point['address']))
+						|| ($confirm && $oldPoint !== $chosen)) {
+						return 'error_changed';
+					}
+					$quote['cdek']['point'] = $chosen;
+					$quote['name'] = $model->getPointName($quote['name'], $chosen);
+					$this->session->data['ocn_cdek_point'][$kind] = $chosen + ['context' => $quote['cdek']['context']];
 					break;
 				}
 			}
+			if (!isset($quote['cdek']['point'])) {
+				return 'error_point_' . $kind;
+			}
 		}
-
-		if (!$found) {
-			self::$error = $this->language->get('error_point_' . $kind);
-
-			$route = 'extension/ocn_cdek/shipping/cdek.error';
-
-			return;
+		if ($confirm && $previous['name'] !== $quote['name']) {
+			return 'error_changed';
 		}
-
-		$this->session->data['ocn_cdek_point'][$kind] = [
-			'code'      => $found['code'],
-			'address'   => $found['address'],
-			'city_code' => $quotes[$kind]['city_code']
-		];
-
-		$this->session->data['shipping_methods']['cdek']['quote'][$kind]['name'] = $model->getPointName($quotes[$kind]['title'], $this->session->data['ocn_cdek_point'][$kind]);
+		$this->session->data['shipping_methods']['cdek']['quote'][$kind] = $quote;
+		return '';
 	}
 
 	/**

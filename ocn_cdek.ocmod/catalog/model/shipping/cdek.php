@@ -21,7 +21,15 @@ class Cdek extends \Opencart\System\Engine\Model {
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function getQuote(array $address): array {
+	private bool $fresh = false;
+	private bool $failed = false;
+
+	public function getQuote(array $address, bool $fresh = false): array {
+		$this->fresh = $fresh;
+		$this->failed = false;
+		if (!$this->config->get('shipping_cdek_status')) {
+			return [];
+		}
 		$this->load->language('extension/ocn_cdek/shipping/cdek');
 
 		if ($this->config->get('shipping_cdek_geo_zone_id')) {
@@ -34,6 +42,14 @@ class Cdek extends \Opencart\System\Engine\Model {
 
 		$quotes = $this->getQuotes($address);
 
+		if ($this->failed) {
+			return [
+				'code' => 'cdek', 'name' => $this->language->get('heading_title'), 'quote' => [],
+				'sort_order' => (int)$this->config->get('shipping_cdek_sort_order'),
+				'error' => $this->language->get('error_connection')
+			];
+		}
+
 		if (!$quotes) {
 			return [];
 		}
@@ -42,12 +58,29 @@ class Cdek extends \Opencart\System\Engine\Model {
 
 		$quote_data = [];
 
+		$products = [];
+		foreach ($this->cart->getProducts() as $product) {
+			$products[] = array_intersect_key($product, array_flip(['cart_id', 'product_id', 'quantity', 'option', 'price', 'total', 'weight', 'shipping']));
+		}
+		$context = hash('sha256', json_encode([
+			$address, $products, $this->config->get('config_store_id'), $this->config->get('config_currency'),
+			$this->config->get('shipping_cdek_account'), $this->session->data['currency']
+		], JSON_THROW_ON_ERROR));
+		$package = $this->getPackage();
+
 		foreach ($quotes as $kind => $quote) {
-			$point = $this->getPoint($kind, $quote['city_code']);
 
 			$quote_data[$kind] = [
 				'code'         => 'cdek.' . $kind,
-				'name'         => $point ? $this->getPointName($quote['title'], $point) : $quote['title'],
+				'name'         => $quote['title'],
+				'cdek'         => [
+					'context' => $context,
+					'test' => (bool)$this->config->get('shipping_cdek_test'),
+					'from_code' => (int)$this->config->get('shipping_cdek_from_code'),
+					'city_code' => $quote['city_code'],
+					'tariff_code' => $quote['tariff_code'],
+					'package' => $package
+				],
 				'cost'         => $quote['cost'],
 				'tax_class_id' => $tax_class_id,
 				'text'         => $quote['cost'] > 0 ? $this->currency->format($this->tax->calculate($quote['cost'], $tax_class_id, (bool)$this->config->get('config_tax')), (string)$this->session->data['currency']) : $this->language->get('text_free')
@@ -82,10 +115,11 @@ class Cdek extends \Opencart\System\Engine\Model {
 			return [];
 		}
 
-		$tariffs = $cdek->getTariffs($from, $to, $this->getPackage());
+		$tariffs = $cdek->getTariffs($from, $to, $this->getPackage(), $this->fresh);
 
 		if ($tariffs === null) {
-			$this->log->write('CDEK: tariffs to the city ' . $to . ': ' . $cdek->getError());
+			$this->failed = true;
+			$this->log->write('CDEK: tariffs to the city ' . $to . ': ' . $cdek->getErrorCode());
 
 			return [];
 		}
@@ -133,24 +167,24 @@ class Cdek extends \Opencart\System\Engine\Model {
 	 *
 	 * @return ?array<int, array<string, mixed>> null if CDEK did not answer
 	 */
-	public function getPoints(string $kind, int $city_code): ?array {
+	public function getPoints(string $kind, int $city_code, bool $fresh = false): ?array {
 		if (!isset(self::POINT_TYPES[$kind]) || !$city_code) {
 			return [];
 		}
 
 		$cdek = $this->getClient();
 
-		$points = $cdek->getPoints($city_code, self::POINT_TYPES[$kind]);
+		$points = $cdek->getPoints($city_code, self::POINT_TYPES[$kind], $fresh);
 
 		if ($points === null) {
-			$this->log->write('CDEK: points of the city ' . $city_code . ': ' . $cdek->getError());
+			$this->log->write('CDEK: points of the city ' . $city_code . ': ' . $cdek->getErrorCode());
 
 			return null;
 		}
 
 		$weight = $this->getPackage()['weight'] / 1000;
 
-		return array_values(array_filter($points, fn(array $point): bool => $point['weight'] <= 0 || $point['weight'] >= $weight));
+		return array_values(array_filter($points, fn(array $point): bool => ($point['minimum'] ?? 0) <= $weight && ($point['weight'] <= 0 || $point['weight'] >= $weight)));
 	}
 
 	/**
@@ -176,7 +210,7 @@ class Cdek extends \Opencart\System\Engine\Model {
 	 * @return string
 	 */
 	public function getPointName(string $title, array $point): string {
-		return $title . ': ' . $point['code'] . ', ' . $point['address'];
+		return $title . ': ' . htmlspecialchars($point['code'] . ', ' . $point['address'], ENT_QUOTES, 'UTF-8');
 	}
 
 	/**
@@ -199,7 +233,11 @@ class Cdek extends \Opencart\System\Engine\Model {
 		$postcode = preg_replace('/\s+/', '', html_entity_decode((string)($address['postcode'] ?? ''), ENT_QUOTES, 'UTF-8'));
 
 		if ($postcode !== '') {
-			$cities = $cdek->getCities(['postal_code' => $postcode, 'country_codes' => $country]);
+			$cities = $cdek->getCities(['postal_code' => $postcode, 'country_codes' => $country], $this->fresh);
+			if ($cities === null) {
+				$this->failed = true;
+				return 0;
+			}
 
 			if (!empty($cities[0]['code'])) {
 				return (int)$cities[0]['code'];
@@ -212,7 +250,10 @@ class Cdek extends \Opencart\System\Engine\Model {
 			return 0;
 		}
 
-		$cities = $cdek->getCities(['city' => $name, 'country_codes' => $country]);
+		$cities = $cdek->getCities(['city' => $name, 'country_codes' => $country], $this->fresh);
+		if ($cities === null) {
+			$this->failed = true;
+		}
 
 		if (!$cities) {
 			return 0;

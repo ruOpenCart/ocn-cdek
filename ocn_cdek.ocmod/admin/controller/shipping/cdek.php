@@ -30,6 +30,12 @@ class Cdek extends \Opencart\System\Engine\Controller {
 		if ($this->user->hasPermission('modify', self::ROUTE)) {
 			$this->load->model('extension/ocn_cdek/kit/setup');
 			$this->model_extension_ocn_cdek_kit_setup->ensure();
+			$this->load->model('setting/event');
+			foreach ($this->getPackageConfig()['ocn_cdek_events'] as $event) {
+				if (!$this->model_setting_event->getEventByCode($event['code'])) {
+					$this->model_setting_event->addEvent($event);
+				}
+			}
 		}
 
 		$this->document->setTitle($this->language->get('heading_title'));

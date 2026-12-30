@@ -133,7 +133,7 @@ class Cdek {
 	 *
 	 * @return ?array<int, array{tariff_code: int, delivery_sum: float, period_min: int, period_max: int, delivery_mode: int}> by tariff code; null if CDEK did not answer
 	 */
-	public function getTariffs(int $from, int $to, array $package): ?array {
+	public function getTariffs(int $from, int $to, array $package, bool $fresh = false): ?array {
 		$request = [
 			'type'          => 1,
 			'currency'      => 1,
@@ -149,7 +149,7 @@ class Cdek {
 
 		$cached = $this->cache->get($key);
 
-		if (isset($cached['data']) && is_array($cached['data'])) {
+		if (!$fresh && isset($cached['data']) && is_array($cached['data'])) {
 			$tariffs = $this->normalizeTariffs($cached['data']);
 
 			if (count($tariffs) === count($cached['data'])) {
@@ -165,6 +165,11 @@ class Cdek {
 
 		$rows = $answer['tariff_codes'] ?? null;
 		$tariffs = is_array($rows) ? $this->normalizeTariffs($rows) : [];
+
+		if (!is_array($rows) || (!$tariffs && ($rows || !empty($answer['errors'])))) {
+			$this->setError('api', 'Invalid tariffs');
+			return null;
+		}
 
 		// A partial response can still offer valid rates. Retry the missing ones next time.
 		if (is_array($rows) && count($tariffs) === count($rows)) {
@@ -205,14 +210,14 @@ class Cdek {
 	 *
 	 * @return ?array<int, array<string, mixed>> null if CDEK did not answer
 	 */
-	public function getCities(array $filter): ?array {
+	public function getCities(array $filter, bool $fresh = false): ?array {
 		$filter = array_filter($filter, fn($value): bool => $value !== '');
 
 		$key = 'ocn_cdek.cities.' . md5($this->url . json_encode($filter));
 
 		$cached = $this->cache->get($key);
 
-		if (isset($cached['data']) && is_array($cached['data'])) {
+		if (!$fresh && isset($cached['data']) && is_array($cached['data'])) {
 			return $cached['data'];
 		}
 
@@ -222,7 +227,11 @@ class Cdek {
 			return null;
 		}
 
-		$cities = array_values(array_filter($answer, 'is_array'));
+		if (!array_is_list($answer) || array_filter($answer, fn($city) => !is_array($city) || empty($city['code']))) {
+			$this->setError('api', 'Invalid cities');
+			return null;
+		}
+		$cities = $answer;
 
 		$this->cache->set($key, ['data' => $cities], 86400);
 
@@ -263,14 +272,14 @@ class Cdek {
 	 *
 	 * @return ?array<int, array<string, mixed>> null if CDEK did not answer
 	 */
-	public function getPoints(int $city_code, string $type): ?array {
+	public function getPoints(int $city_code, string $type, bool $fresh = false): ?array {
 		$type = $type == 'POSTAMAT' ? 'POSTAMAT' : 'PVZ';
 
-		$key = 'ocn_cdek.points.' . md5($this->url) . '.' . $city_code . '.' . strtolower($type);
+		$key = 'ocn_cdek.points.v2.' . md5($this->url) . '.' . $city_code . '.' . strtolower($type);
 
 		$cached = $this->cache->get($key);
 
-		if (isset($cached['data']) && is_array($cached['data'])) {
+		if (!$fresh && isset($cached['data']) && is_array($cached['data'])) {
 			return $cached['data'];
 		}
 
@@ -280,10 +289,21 @@ class Cdek {
 			return null;
 		}
 
+		if (!array_is_list($answer)) {
+			$this->setError('api', 'Invalid points');
+			return null;
+		}
+
 		$points = [];
 
 		foreach ($answer as $point) {
-			if (!is_array($point) || empty($point['code']) || ($point['status'] ?? 'ACTIVE') != 'ACTIVE') {
+			if (!is_array($point) || !is_string($point['code'] ?? null) || $point['code'] === '' || !is_string($point['location']['address'] ?? null)) {
+				$this->setError('api', 'Invalid point');
+				return null;
+			}
+			if (($point['status'] ?? 'ACTIVE') !== 'ACTIVE' || ($point['type'] ?? $type) !== $type
+				|| empty($point['location']['address']) || (int)($point['location']['city_code'] ?? $city_code) !== $city_code
+				|| !($point['is_handout'] ?? true)) {
 				continue;
 			}
 
@@ -294,6 +314,7 @@ class Cdek {
 				'metro'     => (string)($point['nearest_metro_station'] ?? ''),
 				'work_time' => (string)($point['work_time'] ?? ''),
 				'note'      => (string)($point['address_comment'] ?? ''),
+				'minimum'   => (float)($point['weight_min'] ?? 0),
 				'weight'    => (float)($point['weight_max'] ?? 0),
 				'cod'       => !empty($point['allowed_cod']),
 				'latitude'  => (float)($point['location']['latitude'] ?? 0),
@@ -416,7 +437,11 @@ class Cdek {
 			return null;
 		}
 
-		return ['status' => $status, 'body' => json_decode((string)$response, true)];
+		$decoded = json_decode((string)$response, true);
+		if ($decoded === [] && str_starts_with(ltrim((string)$response), '{')) {
+			$decoded = null;
+		}
+		return ['status' => $status, 'body' => $decoded];
 	}
 
 	/**
